@@ -8,6 +8,16 @@ Website: [weebx.jadadev.com](https://weebx.jadadev.com/)
 Source code: [github.com/JadaDev/WeebX](https://github.com/JadaDev/WeebX)  
 License: MIT
 
+![WeebX screenshot](docs/screenshot.png)
+
+## Video
+
+### WeebX Walkthrough
+
+Watch WeebX in action! See how to manage Apache, MariaDB (MySQL), PHP, virtual hosts, and more.
+
+https://github.com/user-attachments/assets/a8205b58-199b-413c-bf54-ad81d04361f0
+
 ## What's new in 2.3.0
 
 - **Remote desktops and small screens.** The panel no longer collapses into the sidebar when the window is narrower than 1120 pixels, which is what RDP and VNC sessions usually provide. The layout adapts down to 720 × 520, the window always fits the visible desktop, and WeebX draws in software on Remote Desktop. For VNC and virtual machines, turn on **Settings → Compatibility rendering** if the window looks wrong.
