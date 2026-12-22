@@ -9,9 +9,27 @@ import { ensureWelcomeSite, migrateWelcomeFromHtdocsRoot } from './welcome-site'
 
 export function upsertIni(content: string, key: string, value: string): string {
   const line = `${key}=${value}`
-  const pattern = new RegExp(`^\\s*${key}\\s*=.*$`, 'gmi')
-  const next = content.replace(pattern, line)
-  return next === content ? `${content.trimEnd()}\r\n${line}\r\n` : next
+  // Only spaces and tabs: matching line breaks here would glue the setting to the [section] above it.
+  const pattern = new RegExp(`^[ \\t]*${escapeRegex(key)}[ \\t]*=.*$`, 'gmi')
+  return pattern.test(content) ? content.replace(pattern, () => line) : `${content.trimEnd()}\r\n${line}\r\n`
+}
+
+/** Earlier versions dropped the line feed between `[mysqld]` and `port=` when the port changed, so MariaDB ignored both. */
+export function repairMariaDbSections(content: string): string {
+  return content.replace(/^([ \t]*\[[\w-]+\])(?!\r\n)[ \t\r]*(port[ \t]*=)/gmi, '$1\r\n$2')
+}
+
+/** PHP for Windows ships no certificate list, so cURL needs the bundled one to verify HTTPS. */
+export async function phpCertificateSetting(versionRoot: string): Promise<string> {
+  const file = join(versionRoot, 'extras', 'ssl', 'cacert.pem')
+  return await exists(file) ? `curl.cainfo="${file.replace(/\\/g, '/')}"` : ''
+}
+
+/** Profile of a WeebX-managed php.ini, read from the settings only that profile writes. */
+export function phpIniProfile(content: string): PhpProfile | null {
+  const block = content.match(/; BEGIN WEEBX MANAGED SETTINGS([\s\S]*?); END WEEBX MANAGED SETTINGS/)?.[1]
+  const secure = block?.match(/^session\.cookie_secure=([01])/m)?.[1]
+  return secure === undefined ? null : secure === '1' ? 'production' : 'development'
 }
 
 export function apacheSecurityBlock(documentRoot: string, phpMyAdmin?: string): string {
@@ -57,6 +75,30 @@ ${phpMyAdminAlias}<FilesMatch "^\\.(?!well-known)">
 `
 }
 
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Move an existing httpd.conf to new ports, paths, or PHP version while keeping
+ * the operator's own modules and directives. Returns null when the file is not
+ * a WeebX configuration and has to be generated from the template.
+ */
+export function retargetApacheConfig(content: string, previous: RuntimeSettings, next: RuntimeSettings): string | null {
+  if (!/^\s*ScriptAlias\s+\/weebx-php\/\s/mi.test(content) || !/^\s*Include\s+conf\/extra\/httpd-vhosts\.conf/mi.test(content)) return null
+  const slash = (value: string) => value.replace(/\\/g, '/')
+  const from = runtimePaths(previous)
+  const to = runtimePaths(next)
+  const swap = (text: string, before: string, after: string) => before === after ? text : text.replace(new RegExp(`${escapeRegex(slash(before))}(?=["/\\s]|$)`, 'gi'), () => slash(after))
+  let result = content
+  // Ports are matched in one pass so swapping HTTP and HTTPS cannot collide.
+  const ports = new Map([[previous.apachePort, next.apachePort], [previous.apacheSslPort, next.apacheSslPort]])
+  result = result.replace(/^(\s*Listen\s+(?:\S+:)?)(\d+)(?=\s|$)/gmi, (line, head: string, port: string) => ports.has(Number(port)) ? `${head}${ports.get(Number(port))}` : line)
+  result = result.replace(/^(\s*ServerName\s+localhost:)(\d+)/mi, (line, head: string, port: string) => Number(port) === previous.apachePort ? `${head}${next.apachePort}` : line)
+  result = swap(result, from.activePhp, to.activePhp)
+  result = swap(result, from.htdocs, to.htdocs)
+  result = swap(result, from.root, to.root)
+  return result
+}
+
 type ConfigKind = 'php' | 'apache' | 'vhosts' | 'mariadb'
 
 async function exists(file: string): Promise<boolean> {
@@ -92,6 +134,9 @@ export class ConfigManager {
     await ensureWritableFile(join(paths.root, 'logs', 'php-error.log'))
     await writeIfMissing(paths.vhostsConf, this.vhostExample(settings))
     await writeIfMissing(paths.mariadbConf, this.mariaDbTemplate(settings))
+    const mariaDb = await readFile(paths.mariadbConf, 'utf8')
+    const repaired = repairMariaDbSections(mariaDb)
+    if (repaired !== mariaDb) await backupAndWrite(paths.mariadbConf, repaired)
     await this.ensureApacheSecurity()
     await ensureWelcomeSite(paths.mainSite, settings)
     await migrateWelcomeFromHtdocsRoot(paths.htdocs)
@@ -170,11 +215,20 @@ $cfg['Servers'][1]['AllowNoPassword'] = ${settings.mariadbPassword ? 'false' : '
     await backupAndWrite(file, content.replace(/\r?\n/g, '\r\n'))
   }
 
+  /** Apply changed settings to httpd.conf without discarding manual edits or module choices. */
+  async syncApacheConfig(previous: RuntimeSettings): Promise<void> {
+    const next = await this.getSettings()
+    const current = await this.read('apache')
+    const updated = current ? retargetApacheConfig(current, previous, next) : null
+    if (updated === null) await this.save('apache', this.apacheTemplate(next))
+    else if (updated !== current) await this.save('apache', updated)
+  }
+
   async writeMariaDbPort(port: number): Promise<void> {
     const settings = await this.getSettings()
     const paths = runtimePaths(settings)
     const current = await exists(paths.mariadbConf) ? await readFile(paths.mariadbConf, 'utf8') : this.mariaDbTemplate({ ...settings, mariadbPort: port })
-    await backupAndWrite(paths.mariadbConf, upsertIni(current, 'port', String(port)).replace(/\r?\n/g, '\r\n'))
+    await backupAndWrite(paths.mariadbConf, upsertIni(repairMariaDbSections(current), 'port', String(port)).replace(/\r?\n/g, '\r\n'))
   }
 
   async pathFor(kind: ConfigKind): Promise<string> {
@@ -213,6 +267,39 @@ extension=zip
 `
   }
 
+  /**
+   * Prepare php.ini for a version that is about to be used. An existing file
+   * for the same profile is kept, and a newer patch release starts from the
+   * php.ini of the patch it replaces, so limits and modules survive updates.
+   */
+  async preparePhpIni(version: string, profile: PhpProfile, inheritFrom?: string): Promise<void> {
+    const paths = runtimePaths(await this.getSettings())
+    const target = join(paths.php, version, 'php.ini')
+    const current = await readFile(target, 'utf8').catch(() => '')
+    if (current && phpIniProfile(current) === profile) return
+    if (!current && inheritFrom && inheritFrom !== version) {
+      const source = await readFile(join(paths.php, inheritFrom, 'php.ini'), 'utf8').catch(() => '')
+      if (source && phpIniProfile(source) === profile) {
+        const moved = source.replace(new RegExp(`([\\\\/]php[\\\\/])${escapeRegex(inheritFrom)}(?=[\\\\/"])`, 'gi'), (_match, head: string) => `${head}${version}`)
+        const certificates = /^\s*curl\.cainfo\s*=/mi.test(moved) ? '' : await phpCertificateSetting(join(paths.php, version))
+        await backupAndWrite(target, certificates ? `${moved.trimEnd()}\r\n${certificates}\r\n` : moved)
+        return
+      }
+    }
+    await this.applyPhpProfile(version, profile)
+  }
+
+  /** Apply a path change to the php.ini of every installed version. */
+  async rebasePhpIni(rebase: (content: string) => string): Promise<void> {
+    const { php } = runtimePaths(await this.getSettings())
+    for (const version of await readdir(php).catch(() => [] as string[])) {
+      const file = join(php, version, 'php.ini')
+      const current = await readFile(file, 'utf8').catch(() => '')
+      const next = rebase(current)
+      if (current && next !== current) await backupAndWrite(file, next)
+    }
+  }
+
   async applyPhpProfile(version: string, profile: PhpProfile): Promise<void> {
     const settings = await this.getSettings()
     const versionRoot = `${settings.runtimeRoot}\\php\\${version}`
@@ -222,11 +309,11 @@ extension=zip
     try { base = await readFile(source, 'utf8') } catch { base = this.phpTemplate(`${versionRoot}\\ext`) }
     const hasDynamicOpcache = await exists(`${versionRoot}\\ext\\php_opcache.dll`)
     const availableExtensions = new Set((await readdir(`${versionRoot}\\ext`).catch(() => [])).map((name) => name.toLowerCase()))
-    const managed = this.phpManagedBlock(settings, `${versionRoot}\\ext`, profile, hasDynamicOpcache, availableExtensions)
+    const managed = this.phpManagedBlock(settings, `${versionRoot}\\ext`, profile, hasDynamicOpcache, availableExtensions, await phpCertificateSetting(versionRoot))
     await backupAndWrite(target, `${base.trimEnd()}\r\n\r\n${managed.replace(/\n/g, '\r\n')}`)
   }
 
-  private phpManagedBlock(settings: RuntimeSettings, extensionDir: string, profile: PhpProfile, hasDynamicOpcache: boolean, availableExtensions: Set<string>): string {
+  private phpManagedBlock(settings: RuntimeSettings, extensionDir: string, profile: PhpProfile, hasDynamicOpcache: boolean, availableExtensions: Set<string>, certificates: string): string {
     const paths = runtimePaths(settings)
     const slash = (value: string) => value.replace(/\\/g, '/')
     const extensions = ['bz2', 'curl', 'fileinfo', 'ftp', 'gd', 'gettext', 'gmp', 'intl', 'mbstring', 'exif', 'mysqli', 'openssl', 'pdo_mysql', 'pdo_sqlite', 'soap', 'sockets', 'sodium', 'sqlite3', 'xsl', 'zip']
@@ -265,6 +352,7 @@ upload_tmp_dir="${slash(paths.tmp)}"
 opcache.enable=1
 opcache.validate_timestamps=1
 opcache.revalidate_freq=${profile === 'development' ? '0' : '60'}
+${certificates}
 ; END WEEBX MANAGED SETTINGS
 `
   }

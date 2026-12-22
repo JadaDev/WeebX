@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, nativeImage, session, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, screen, session, shell, Tray } from 'electron'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { electronApp, is } from '@electron-toolkit/utils'
@@ -11,12 +11,13 @@ import { VhostManager } from './vhost-manager'
 import { Installer } from './installer'
 import { registerIpc } from './ipc'
 import { PreinstalledAppManager } from './preinstalled-apps'
-import { RuntimeSeeder } from './runtime-seeder'
+import { bundledRuntimeRoots, RuntimeSeeder } from './runtime-seeder'
 import { RelocationManager } from './relocation-manager'
 import { pointUninstallToApp } from './stack-shutdown'
 import { applyPermissionPreset } from './permissions'
 import { bundledFile, preloadScript, rendererIndex } from './app-paths'
 import { isElevated, prepareElevatedRelaunch } from './administrator'
+import { fitWindow, isRemoteSession, readCompatibilityRendering, usesSoftwareRendering } from './display'
 
 // Chromium's crash reporter is not used by WeebX. Avoid launching that extra
 // native helper while antivirus software is still inspecting a fresh install.
@@ -28,6 +29,8 @@ let processes: ProcessManager | null = null
 let installer: Installer | null = null
 let quitting = false
 let uninstallMode = false
+let minimizeToTray = true
+let secondLaunch: ((uninstall: boolean) => void) | null = null
 
 async function restartElevated(): Promise<void> {
   if (await isElevated()) return
@@ -40,6 +43,39 @@ const dataDirectoryArgument = process.argv.find((argument) => argument.startsWit
 if (dataDirectoryArgument) {
   const requestedDirectory = dataDirectoryArgument.slice('--weebx-data-dir='.length).trim().replace(/^"|"$/g, '')
   if (requestedDirectory) app.setPath('userData', resolve(requestedDirectory))
+}
+
+// Remote Desktop and many virtual machines expose a display driver that Chromium
+// cannot composite with reliably. Draw in software there from the start.
+const softwareRendering = isRemoteSession() || readCompatibilityRendering(join(app.getPath('userData'), 'weebx.json'))
+if (softwareRendering) app.disableHardwareAcceleration()
+
+// WeebX keeps running in the notification area, so opening it again must show
+// that window. Two copies would manage the same Apache and MariaDB processes.
+const primaryInstance = app.requestSingleInstanceLock()
+if (!primaryInstance) app.exit(0)
+app.on('second-instance', (_event, argv) => {
+  secondLaunch?.(argv.some((argument) => argument === '--uninstall' || argument === '/uninstall'))
+})
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+/** Keep the window on screen when a remote client reconnects with another resolution. */
+function keepWindowOnScreen(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized() || mainWindow.isFullScreen()) return
+  const bounds = mainWindow.getBounds()
+  const next = fitWindow(bounds, screen.getDisplayMatching(bounds).workArea)
+  if (next.x !== bounds.x || next.y !== bounds.y || next.width !== bounds.width || next.height !== bounds.height) mainWindow.setBounds(next)
+}
+
+function markLitePage(window: BrowserWindow): void {
+  if (!usesSoftwareRendering(softwareRendering, app.getGPUFeatureStatus())) return
+  void window.webContents.executeJavaScript(`document.documentElement.classList.add('lite')`).catch(() => undefined)
 }
 
 function firstExisting(...paths: string[]): string {
@@ -109,8 +145,12 @@ async function createWindow(): Promise<void> {
     }, () => undefined)
   }
 
+  const { workArea } = screen.getPrimaryDisplay()
+  const compactScreen = workArea.width < 1360 || workArea.height < 780
+  secondLaunch = (uninstall) => { if (uninstall && !preparing) void showUninstallUi(); else showMainWindow() }
   mainWindow = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 1040, minHeight: 680, show: false,
+    ...fitWindow({ width: 1360, height: 860 }, workArea),
+    minWidth: Math.min(720, workArea.width), minHeight: Math.min(520, workArea.height), show: false,
     backgroundColor: '#0d1220', icon: brandPath(), titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#0d1220', symbolColor: '#b7c0d6', height: 42 },
     webPreferences: { preload: preloadPath(), sandbox: true, contextIsolation: true, nodeIntegration: false }
@@ -151,7 +191,10 @@ async function createWindow(): Promise<void> {
       return
     }
     if (uninstallMode) { quitting = true; return }
-    if (!quitting) { event.preventDefault(); mainWindow?.hide() }
+    if (quitting) return
+    event.preventDefault()
+    if (minimizeToTray && tray) mainWindow?.hide()
+    else app.quit()
   })
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('http://') || url.startsWith('https://')) void shell.openExternal(url)
@@ -162,6 +205,7 @@ async function createWindow(): Promise<void> {
     if (!allowed && !url.startsWith('file:')) event.preventDefault()
   })
   mainWindow.webContents.on('did-finish-load', () => {
+    if (windowAlive()) markLitePage(mainWindow!)
     if (!preparing || !windowAlive()) return
     const boot = JSON.stringify({ logoDataUrl: logoDataUrl() })
     void mainWindow!.webContents.executeJavaScript(`window.__weebxBoot && window.__weebxBoot(${boot})`).catch(() => undefined)
@@ -182,13 +226,15 @@ async function createWindow(): Promise<void> {
   try {
     await mainWindow.loadFile(preparationPage())
     if (preparationController.signal.aborted) throw cancelledError()
+    if (compactScreen) mainWindow.maximize()
     mainWindow.show()
     const store = new JsonStore(join(app.getPath('userData'), 'weebx.json'))
+    store.onSettings((settings) => { minimizeToTray = settings.minimizeToTray })
     const logs = new LogBuffer()
     const configs = new ConfigManager(() => store.getSettings())
     processes = new ProcessManager(store, logs, configs)
     const vhosts = new VhostManager(store, configs, logs)
-    installer = new Installer(store, configs, logs)
+    installer = new Installer(store, configs, logs, bundledRuntimeRoots)
     const preinstalledApps = new PreinstalledAppManager(store, vhosts, logs)
     const relocation = new RelocationManager(store, configs, vhosts, logs)
     const seeder = new RuntimeSeeder(store, logs)
@@ -211,13 +257,17 @@ async function createWindow(): Promise<void> {
     catch (error) {
       logs.add('system', 'warn', `Catalog site layout migration could not finish: ${error instanceof Error ? error.message : String(error)}`)
     }
-    if (seeded) {
+    if (seeded.seeded) {
+      // Generate configuration only for components that were just installed.
+      // Updating WeebX must keep the operator's httpd.conf, my.ini, and php.ini.
       const settings = await store.getSettings()
-      await configs.save('apache', configs.apacheTemplate(settings))
-      await configs.save('mariadb', configs.mariaDbTemplate(settings))
-      await configs.save('vhosts', configs.vhostExample(settings))
-      await configs.applyPhpProfile(settings.activePhpVersion, settings.phpProfile)
-      if (process.platform === 'win32') {
+      if (seeded.fresh || seeded.installed.includes('apache')) {
+        await configs.save('apache', configs.apacheTemplate(settings))
+        await configs.save('vhosts', configs.vhostExample(settings))
+      }
+      if (seeded.fresh || seeded.installed.includes('mariadb')) await configs.save('mariadb', configs.mariaDbTemplate(settings))
+      if (seeded.fresh) await configs.applyPhpProfile(settings.activePhpVersion, settings.phpProfile)
+      if (seeded.fresh && process.platform === 'win32') {
         try {
           const secured = await applyPermissionPreset(settings, 'runtime', 'private')
           logs.add('system', 'info', secured.message)
@@ -247,7 +297,10 @@ async function createWindow(): Promise<void> {
       args: app.isPackaged ? [] : ['.']
     })
     if (settings.startOnLaunch) await Promise.all(['apache', 'mariadb'].map((id) => processes!.start(id as ServiceId)))
+    minimizeToTray = settings.minimizeToTray
     await createTray()
+    screen.on('display-metrics-changed', keepWindowOnScreen)
+    screen.on('display-removed', keepWindowOnScreen)
     processes.subscribe(() => { void refreshTray() })
     if (app.isPackaged) void pointUninstallToApp(process.execPath).catch(() => undefined)
   } catch (error) {
@@ -266,7 +319,8 @@ async function createTray(): Promise<void> {
   const icon = nativeImage.createFromPath(brandPath()).resize({ width: 16, height: 16 })
   tray = new Tray(icon)
   tray.setToolTip('WeebX')
-  tray.on('double-click', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show() })
+  tray.on('click', showMainWindow)
+  tray.on('double-click', showMainWindow)
   await refreshTray()
 }
 
@@ -278,7 +332,7 @@ async function refreshTray(): Promise<void> {
   const apacheRunning = apache.state === 'running' || apache.state === 'starting'
   const mariadbRunning = mariadb.state === 'running' || mariadb.state === 'starting'
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open WeebX', click: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus() } } },
+    { label: 'Open WeebX', click: showMainWindow },
     { type: 'separator' },
     { label: apacheRunning ? 'Stop Apache' : 'Start Apache', click: () => void processes?.[apacheRunning ? 'stop' : 'start']('apache') },
     { label: mariadbRunning ? 'Stop MariaDB' : 'Start MariaDB', click: () => void processes?.[mariadbRunning ? 'stop' : 'start']('mariadb') },
@@ -310,6 +364,7 @@ async function selectPhpFromTray(version: string): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  if (!primaryInstance) return
   electronApp.setAppUserModelId('com.jadadev.weebx')
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
@@ -379,9 +434,10 @@ async function showUninstallUi(): Promise<void> {
     await createUninstallWindow()
     return
   }
-  mainWindow.setMinimumSize(560, 700)
-  mainWindow.setSize(720, 860)
-  mainWindow.center()
+  if (mainWindow.isMaximized()) mainWindow.unmaximize()
+  const { workArea } = screen.getDisplayMatching(mainWindow.getBounds())
+  mainWindow.setMinimumSize(Math.min(560, workArea.width), Math.min(560, workArea.height))
+  mainWindow.setBounds(fitWindow({ width: 720, height: 860 }, workArea))
   mainWindow.show()
   mainWindow.focus()
   markUninstallPage(mainWindow)
@@ -390,8 +446,11 @@ async function showUninstallUi(): Promise<void> {
 
 async function createUninstallWindow(): Promise<void> {
   enterUninstallMode()
+  const { workArea } = screen.getPrimaryDisplay()
+  secondLaunch = () => showMainWindow()
   mainWindow = new BrowserWindow({
-    width: 720, height: 860, minWidth: 560, minHeight: 700, show: false,
+    ...fitWindow({ width: 720, height: 860 }, workArea),
+    minWidth: Math.min(560, workArea.width), minHeight: Math.min(560, workArea.height), show: false,
     backgroundColor: '#0d1220', icon: brandPath(), titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#0d1220', symbolColor: '#b7c0d6', height: 42 },
     webPreferences: {
@@ -403,7 +462,7 @@ async function createUninstallWindow(): Promise<void> {
     }
   })
   mainWindow.on('close', () => { quitting = true })
-  mainWindow.webContents.on('did-finish-load', () => { if (mainWindow && !mainWindow.isDestroyed()) markUninstallPage(mainWindow) })
+  mainWindow.webContents.on('did-finish-load', () => { if (mainWindow && !mainWindow.isDestroyed()) { markUninstallPage(mainWindow); markLitePage(mainWindow) } })
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const allowed = !app.isPackaged && process.env.ELECTRON_RENDERER_URL && url.startsWith(process.env.ELECTRON_RENDERER_URL)
     if (!allowed && !url.startsWith('file:')) event.preventDefault()

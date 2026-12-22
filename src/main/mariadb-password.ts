@@ -1,11 +1,10 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { promisify } from 'node:util'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { access, chmod, mkdir, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 import type { RuntimeSettings } from '../shared/types'
 import { assertPasswordInput } from './security'
-
-const execFileAsync = promisify(execFile)
+import { stopRuntimeProcesses } from './runtime-lock'
 
 export function sqlString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
@@ -38,6 +37,7 @@ export function isIgnorableMariaDbUserError(raw: string): boolean {
   return /1396|1133|operation ALTER USER failed|operation CREATE USER failed|unknown user|unknown table|unknown column|doesn't exist|invalid json|json_set/i.test(raw)
 }
 
+const MARIADB_PROCESSES = ['mariadbd.exe', 'mysqld.exe']
 const ROOT_HOSTS = ['127.0.0.1', 'localhost', '::1'] as const
 
 export function passwordCandidates(...values: Array<string | undefined>): string[] {
@@ -190,6 +190,18 @@ export async function changeMariaDbPassword(
   throw new Error(mariaDbPasswordError(lastError, true))
 }
 
+export async function freeLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen({ host: '127.0.0.1', port: 0 }, () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close(() => port ? resolve(port) : reject(new Error('No free local port is available.')))
+    })
+  })
+}
+
 export async function recoverMariaDbPassword(
   settings: RuntimeSettings,
   nextPassword: string,
@@ -199,25 +211,28 @@ export async function recoverMariaDbPassword(
 ): Promise<void> {
   const password = assertMariaDbPassword(nextPassword)
   try { await access(clientPath); await access(daemonPath) } catch { throw new Error('MariaDB is not installed.') }
-  await waitUntilMariaDbGone()
+  await stopRuntimeProcesses(settings.runtimeRoot, MARIADB_PROCESSES)
+  // Recover on a private port. On the configured one, another MySQL (XAMPP, for example) could
+  // answer instead, and its root password would be changed rather than WeebX's.
+  const recovery = { ...settings, mariadbPort: await freeLoopbackPort() }
   const child = spawn(daemonPath, [
     `--defaults-file=${confPath}`,
     '--skip-grant-tables',
     '--bind-address=127.0.0.1',
-    `--port=${settings.mariadbPort}`,
+    `--port=${recovery.mariadbPort}`,
     '--console'
   ], { windowsHide: true, stdio: 'ignore' })
   try {
-    await waitForRecoveryDaemon(clientPath, settings)
+    await waitForRecoveryDaemon(clientPath, recovery)
     // FLUSH PRIVILEGES turns grant checking back on. Keep it and every account
     // update in the same authenticated recovery session; a second client
     // connection would immediately be rejected by the old password.
-    await runMariaDbClient(settings, ['-e', rootPasswordSql(password)], '127.0.0.1', '', clientPath, 30000)
+    await runMariaDbClient(recovery, ['-e', rootPasswordSql(password)], '127.0.0.1', '', clientPath, 30000)
   } catch (error) {
     throw new Error(mariaDbPasswordError(error instanceof Error ? error.message : String(error), true))
   } finally {
     await stopChild(child)
-    await waitUntilMariaDbGone()
+    await stopRuntimeProcesses(settings.runtimeRoot, MARIADB_PROCESSES)
   }
 }
 
@@ -233,25 +248,6 @@ async function waitForRecoveryDaemon(clientPath: string, settings: RuntimeSettin
     }
   }
   throw new Error(mariaDbPasswordError(lastError, true))
-}
-
-async function killMariaDb(): Promise<void> {
-  for (const name of ['mariadbd.exe', 'mysqld.exe']) {
-    try { await execFileAsync('taskkill.exe', ['/IM', name, '/F'], { windowsHide: true }) } catch { /* already gone */ }
-  }
-}
-
-async function waitUntilMariaDbGone(): Promise<void> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    await killMariaDb()
-    try {
-      const { stdout } = await execFileAsync('tasklist.exe', ['/FI', 'IMAGENAME eq mariadbd.exe', '/NH'], { windowsHide: true, timeout: 4000 })
-      if (!/mariadbd\.exe/i.test(stdout)) return
-    } catch {
-      return
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
 }
 
 async function stopChild(child: ChildProcess): Promise<void> {

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'node:child_process'
-import { access, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DashboardSnapshot, InstallRequest, PermissionPreset, PermissionTarget, PhpProfile, PortalOptions, PortalProgress, PreinstalledAppInstallRequest, PreinstalledAppUninstallOptions, RuntimeSettings, ServiceId, SiteIsolationDraft, SiteLogKind, VhostAccessDraft, VhostDraft } from '../shared/types'
@@ -284,6 +284,28 @@ export function registerIpc(deps: Dependencies): () => void {
     const apache = processes.status('apache')
     if (apache.state === 'running' || apache.state === 'starting') await processes.restart('apache')
   })
+  handle('weebx:php-upgrade', async (_event, version: unknown) => {
+    if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Choose an installed PHP version.')
+    const replaced = await installer.supersededPhp(version)
+    if (replaced.includes((await store.getSettings()).activePhpVersion)) await installer.selectPhp(version)
+    const sites = await vhosts.movePhp(replaced, version)
+    if (['running', 'starting'].includes(processes.status('apache').state)) await processes.restart('apache')
+    return { sites: sites.length }
+  })
+  handle('weebx:php-remove', async (_event, version: unknown) => {
+    if (typeof version !== 'string') throw new Error('Choose an installed PHP version.')
+    const usedBy = (await vhosts.list()).filter((item) => item.isolation?.phpVersion === version).map((item) => item.serverName)
+    if (!usedBy.length && (await store.getSettings()).activePhpVersion !== version) {
+      const result = await dialog.showMessageBox(window, {
+        type: 'warning', title: 'Remove PHP version', message: `Remove PHP ${version}?`,
+        detail: 'Its php.ini and extensions are deleted. No website uses this version. You can install it again later.',
+        buttons: ['Cancel', 'Remove'], defaultId: 0, cancelId: 0, noLink: true
+      })
+      if (result.response !== 1) return false
+    }
+    await installer.removePhp(version, usedBy)
+    return true
+  })
   handle('weebx:php-profile', async (_event, profile: PhpProfile) => {
     await installer.setPhpProfile(profile)
     const apache = processes.status('apache')
@@ -304,22 +326,37 @@ export function registerIpc(deps: Dependencies): () => void {
     const mariadb = processes.status('mariadb')
     const apacheWas = apache.state === 'running' || apache.state === 'starting'
     const mariadbWas = mariadb.state === 'running' || mariadb.state === 'starting'
-    if ((request.component === 'apache' || request.component === 'phpmyadmin') && apacheWas) await processes.stop('apache')
-    if (request.component === 'mariadb' && mariadbWas) await processes.stop('mariadb')
-    const result = await installer.install(request)
-    if (result.mariaDbNeedsUpgrade) {
-      await processes.start('mariadb')
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-      await installer.runMariaDbUpgrade()
-      if (!mariadbWas) await processes.stop('mariadb')
-    } else if (request.component === 'mariadb' && mariadbWas) {
-      await processes.start('mariadb')
+    const usesApache = request.component === 'apache' || request.component === 'phpmyadmin'
+    // Services keep serving while the package downloads, and always come back:
+    // a failed update restores the previous files.
+    const restoreServices = async () => {
+      if (usesApache && apacheWas) await processes.start('apache')
+      if (request.component === 'mariadb' && mariadbWas) await processes.start('mariadb')
     }
-    if ((request.component === 'apache' || request.component === 'phpmyadmin') && apacheWas) await processes.start('apache')
+    let result
+    try {
+      result = await installer.install(request, {
+        beforeApply: async () => {
+          if (usesApache) await processes.stop('apache')
+          if (request.component === 'mariadb') await processes.stop('mariadb')
+        }
+      })
+    } catch (error) {
+      await restoreServices()
+      throw error
+    }
+    if (result.mariaDbNeedsUpgrade) {
+      const settings = await store.getSettings()
+      const started = await processes.start('mariadb', true)
+      if (started.state === 'running' && await waitUntilPasswordWorks(settings, settings.mariadbPassword)) await installer.runMariaDbUpgrade()
+      else logs.add('system', 'warn', `MariaDB was updated, but its system tables could not be checked. ${started.message ?? 'Restart MariaDB and review its log.'}`)
+      if (!mariadbWas) await processes.stop('mariadb')
+    } else await restoreServices()
+    if (request.component === 'mariadb') await processes.refreshVersions()
     return result
   })
   handle('weebx:settings-update', async (_event, patch: Partial<RuntimeSettings>) => {
-    const allowed: (keyof RuntimeSettings)[] = ['runtimeRoot', 'htdocsRoot', 'apachePort', 'apacheSslPort', 'mariadbPort', 'startOnLaunch', 'minimizeToTray', 'checkPortsBeforeStart', 'startWithWindows', 'autoRestartApache', 'autoRestartMariaDb', 'autoRestartDelayMs']
+    const allowed: (keyof RuntimeSettings)[] = ['runtimeRoot', 'htdocsRoot', 'apachePort', 'apacheSslPort', 'mariadbPort', 'startOnLaunch', 'minimizeToTray', 'checkPortsBeforeStart', 'startWithWindows', 'autoRestartApache', 'autoRestartMariaDb', 'autoRestartDelayMs', 'compatibilityRendering']
     const safe = Object.fromEntries(Object.entries(patch).filter(([key]) => allowed.includes(key as keyof RuntimeSettings))) as Partial<RuntimeSettings>
     for (const key of ['apachePort', 'apacheSslPort', 'mariadbPort'] as const) {
       const value = safe[key]
@@ -328,9 +365,12 @@ export function registerIpc(deps: Dependencies): () => void {
     if (safe.autoRestartDelayMs !== undefined && ![5000, 10000, 30000, 60000, 300000].includes(safe.autoRestartDelayMs)) {
       throw new Error('Auto-restart delay must be 5 seconds, 10 seconds, 30 seconds, 1 minute, or 5 minutes.')
     }
-    for (const key of ['startOnLaunch', 'minimizeToTray', 'checkPortsBeforeStart', 'startWithWindows', 'autoRestartApache', 'autoRestartMariaDb'] as const) {
+    for (const key of ['startOnLaunch', 'minimizeToTray', 'checkPortsBeforeStart', 'startWithWindows', 'autoRestartApache', 'autoRestartMariaDb', 'compatibilityRendering'] as const) {
       if (safe[key] !== undefined && typeof safe[key] !== 'boolean') throw new Error(`${key} must be on or off.`)
     }
+    const previous = await store.getSettings()
+    const merged = { ...previous, ...safe }
+    if (new Set([merged.apachePort, merged.apacheSslPort, merged.mariadbPort]).size !== 3) throw new Error('HTTP, HTTPS, and MariaDB must use three different ports.')
     const next = await store.updateSettings(safe)
     if (safe.startWithWindows !== undefined) {
       app.setLoginItemSettings({
@@ -339,12 +379,17 @@ export function registerIpc(deps: Dependencies): () => void {
         args: app.isPackaged ? [] : ['.']
       })
     }
+    const serverChanged = (['runtimeRoot', 'htdocsRoot', 'apachePort', 'apacheSslPort', 'mariadbPort'] as const).some((key) => previous[key] !== next[key])
+    // Toggles such as crash recovery do not touch any server file.
+    if (!serverChanged) return publicRuntimeSettings(next)
+    if (await access(runtimePaths(next).apacheExe).then(() => true, () => false)) await configs.syncApacheConfig(previous)
     await configs.ensureLayout()
-    const paths = runtimePaths(next)
-    try { await readdir(paths.apache); await configs.save('apache', configs.apacheTemplate(next)) } catch { /* not installed */ }
-    if (safe.mariadbPort !== undefined) await configs.writeMariaDbPort(next.mariadbPort)
+    if (previous.mariadbPort !== next.mariadbPort) await configs.writeMariaDbPort(next.mariadbPort)
     await configs.writePhpMyAdminConfig()
     await vhosts.render()
+    await processes.refreshPorts()
+    if (['running', 'starting'].includes(processes.status('apache').state)) await processes.restart('apache')
+    if (previous.mariadbPort !== next.mariadbPort && ['running', 'starting'].includes(processes.status('mariadb').state)) await processes.restart('mariadb')
     return publicRuntimeSettings(next)
   })
   handle('weebx:mariadb-port', async (_event, port: unknown) => {
@@ -355,6 +400,7 @@ export function registerIpc(deps: Dependencies): () => void {
     await configs.writeMariaDbPort(next.mariadbPort)
     await configs.writePhpMyAdminConfig()
     if (running) await processes.restart('mariadb')
+    else await processes.refreshPorts()
     logs.add('system', 'info', running
       ? `MariaDB port changed to ${next.mariadbPort} and MariaDB was restarted.`
       : `MariaDB port changed to ${next.mariadbPort}.`)
@@ -407,7 +453,13 @@ export function registerIpc(deps: Dependencies): () => void {
     const next = await store.updateSettings({ mariadbPassword: password, setupComplete: true })
     await configs.writePhpMyAdminConfig()
     await configs.ensureLayout()
-    await processes.start('mariadb', true)
+    const started = await processes.start('mariadb', true)
+    if (started.state !== 'running') {
+      // The password is already stored in the data files. Another database on the same port must not
+      // lock people out of the panel, where they can pick a free port.
+      logs.add('system', 'warn', `The MariaDB password was saved, but MariaDB could not start. ${started.message ?? 'Review its log.'}`)
+      return publicRuntimeSettings(next)
+    }
     if (!(await waitUntilPasswordWorks(next, password))) {
       await store.updateSettings({ setupComplete: false })
       throw new Error('MariaDB started but did not accept the new password. Run security setup again.')
@@ -523,9 +575,11 @@ export function registerIpc(deps: Dependencies): () => void {
     const includeHtdocs = !(typeof options === 'object' && options !== null && (options as PortalOptions).includeHtdocs === false)
     const dest = await dialog.showOpenDialog(window, { title: 'Choose where to save the WeebX Portal', properties: ['openDirectory', 'createDirectory'] })
     if (dest.canceled || !dest.filePaths[0]) throw new Error('Choose a folder for the portal.')
+    const mariaDbWas = ['running', 'starting'].includes(processes.status('mariadb').state)
     if (includeDb) try { await processes.stop('mariadb') } catch { /* copy the files anyway */ }
     const send = (progress: PortalProgress) => { if (!window.isDestroyed()) window.webContents.send('weebx:portal-progress', progress) }
     const result = await packPortal(dest.filePaths[0], await store.getSettings(), await store.getVhosts(), { includeDb, includeHtdocs }, send)
+      .finally(async () => { if (includeDb && mariaDbWas) await processes.start('mariadb') })
     await shell.openPath(result.folder)
     logs.add('system', 'info', `Portal packed at ${result.folder}`)
     return result

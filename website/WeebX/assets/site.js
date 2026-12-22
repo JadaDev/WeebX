@@ -80,3 +80,29 @@
     closeDialog()
   })
 })()
+
+// Scroll to top button – v2026.12.17
+;(function() {
+  var scrollTopBtn = document.getElementById('wxb-scroll-top');
+  if (!scrollTopBtn) return;
+
+  function toggleScrollButton() {
+    if (document.body.scrollTop > 200 || document.documentElement.scrollTop > 200) {
+      scrollTopBtn.classList.add('visible');
+    } else {
+      scrollTopBtn.classList.remove('visible');
+    }
+  }
+
+  // Show/hide button on scroll
+  window.addEventListener('scroll', toggleScrollButton, { passive: true });
+  // Check on load in case page already scrolled
+  toggleScrollButton();
+
+  // Handle click to scroll to top
+  scrollTopBtn.addEventListener('click', function(e) {
+    e.preventDefault();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+})();
+

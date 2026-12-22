@@ -30,44 +30,45 @@ const php = (
   recommended: string,
   requiredExtensions: string[],
   recommendedExtensions: string[] = [],
-  maximum?: string
-): PreinstalledAppCatalogItem['php'] => ({ minimum, recommended, requiredExtensions, recommendedExtensions, ...(maximum ? { maximum } : {}) })
+  // PHP 8.6 is new; none of these projects list it as supported yet.
+  maximum = '8.5'
+): PreinstalledAppCatalogItem['php'] => ({ minimum, recommended, requiredExtensions, recommendedExtensions, maximum })
 
 // Distribution archives only: source-code snapshots that need Composer/npm are intentionally excluded.
 export const PREINSTALLED_APP_CATALOG: readonly InternalPreinstalledApp[] = [
   {
-    id: 'wordpress', name: 'WordPress', category: 'cms', version: '7.1.3', license: 'GPL-2.0-or-later',
+    id: 'wordpress', name: 'WordPress', category: 'cms', version: '7.2', license: 'GPL-2.0-or-later',
     description: 'The world’s most popular publishing and website platform.', website: 'https://wordpress.org/', setup: 'automatic', database: true,
     php: php('8.1', '8.4', ['curl', 'fileinfo', 'mysqli', 'openssl'], ['exif', 'gd', 'intl', 'mbstring', 'sodium', 'zip']),
-    downloadUrl: 'https://downloads.wordpress.org/release/wordpress-7.1.3.zip', expectedSha256: 'eb58a90ed55147f90f7bd55d0d3334960a69b7e8a4cc142c8ddfea8965218227', payloadHints: ['wordpress'],
+    downloadUrl: 'https://downloads.wordpress.org/release/wordpress-7.2.zip', expectedSha256: '1c2cc8b25bf47aedc0bf5efcdd3188280cadab326ef40f2f90f84940517889a7', payloadHints: ['wordpress'],
     adminPath: 'wp-admin/', adminLabel: 'Admin dashboard'
   },
   {
-    id: 'joomla', name: 'Joomla!', category: 'cms', version: '6.2.0', license: 'GPL-2.0-or-later',
+    id: 'joomla', name: 'Joomla!', category: 'cms', version: '6.2.2', license: 'GPL-2.0-or-later',
     description: 'A flexible CMS for portals, multilingual sites, and web applications.', website: 'https://www.joomla.org/', setup: 'automatic', database: true,
     php: php('8.3', '8.4', ['fileinfo', 'mysqli', 'openssl'], ['curl', 'gd', 'intl', 'mbstring', 'zip']),
-    downloadUrl: 'https://downloads.joomla.org/cms/joomla6/6-2-0/Joomla_6-2-0-Stable-Full_Package.zip?format=zip', expectedSha256: 'eaafc68b5990d7b9dd9156656d4c3c3547743d1d7a85682a92e2f9121b58f018', payloadHints: [], setupPath: 'installation/index.php', completionFiles: ['configuration.php'], cleanupPaths: ['installation'],
+    downloadUrl: 'https://downloads.joomla.org/cms/joomla6/6-2-2/Joomla_6-2-2-Stable-Full_Package.zip?format=zip', expectedSha256: '1866010a481cd5c089ab14c839849dcc345427343f0b372ad402a92a23ef6263', payloadHints: [], setupPath: 'installation/index.php', completionFiles: ['configuration.php'], cleanupPaths: ['installation'],
     adminPath: 'administrator/', adminLabel: 'Admin'
   },
   {
-    id: 'drupal', name: 'Drupal', category: 'cms', version: '11.4.7', license: 'GPL-2.0-or-later',
+    id: 'drupal', name: 'Drupal', category: 'cms', version: '11.5.1', license: 'GPL-2.0-or-later',
     description: 'A structured, extensible CMS for ambitious digital experiences.', website: 'https://www.drupal.org/', setup: 'automatic', database: true,
     php: php('8.3', '8.4', ['curl', 'fileinfo', 'gd', 'mbstring', 'openssl', 'pdo_mysql'], ['intl', 'opcache', 'sodium', 'zip']),
-    downloadUrl: 'https://ftp.drupal.org/files/projects/drupal-11.4.7.zip', expectedSha256: '168584a7b44e4cecff9a720a5d0629c83a44d80b9617e00af45cda921ef25d2a', payloadHints: ['drupal-11.4.7'], setupPath: 'core/install.php', completionFiles: ['sites/default/settings.php'],
+    downloadUrl: 'https://ftp.drupal.org/files/projects/drupal-11.5.1.zip', expectedSha256: 'b5fd91403436e377d96fd0969b32931cd921815bbc1abc56585dbf87271e9419', payloadHints: ['drupal-11.5.1'], setupPath: 'core/install.php', completionFiles: ['sites/default/settings.php'],
     adminPath: 'user/login', adminLabel: 'Admin login'
   },
   {
-    id: 'grav', name: 'Grav', category: 'cms', version: '2.2.14', license: 'MIT',
+    id: 'grav', name: 'Grav', category: 'cms', version: '2.2.48', license: 'MIT',
     description: 'A fast flat-file CMS with no database to maintain.', website: 'https://getgrav.org/', setup: 'automatic', database: false,
     php: php('8.2', '8.4', ['curl', 'gd', 'mbstring', 'openssl', 'zip'], ['opcache']),
-    downloadUrl: 'https://github.com/getgrav/grav/releases/download/2.2.14/grav-admin-v2.2.14.zip', expectedSha256: '0852badebca0ec075c1d177cc2336714f1d27aa69a05b21db12b44db7696345c', payloadHints: ['grav-admin'], completionDirectories: [{ path: 'user/accounts', suffix: '.yaml' }],
+    downloadUrl: 'https://github.com/getgrav/grav/releases/download/2.2.48/grav-admin-v2.2.48.zip', expectedSha256: 'f31309f217b042c85db563cd0c0cb47cd42db5f3a066422952902b18c2a82e5a', payloadHints: ['grav-admin'], completionDirectories: [{ path: 'user/accounts', suffix: '.yaml' }],
     adminPath: 'admin', adminLabel: 'Admin'
   },
   {
-    id: 'processwire', name: 'ProcessWire', category: 'cms', version: '3.0.259', license: 'MPL-2.0',
+    id: 'processwire', name: 'ProcessWire', category: 'cms', version: '3.0.261', license: 'MPL-2.0',
     description: 'A friendly CMS and content-management framework with a powerful API.', website: 'https://processwire.com/', setup: 'browser', database: true,
     php: php('8.1', '8.4', ['fileinfo', 'gd', 'mysqli'], ['curl', 'mbstring', 'openssl', 'zip']),
-    downloadUrl: 'https://github.com/processwire/processwire/archive/refs/tags/3.0.259.zip', expectedSha256: 'e75cc653561c5f77cd39c65fde2446c6ecabcf0f86026c05e565e6ec0a28bc6a', payloadHints: ['processwire-3.0.259'], setupPath: 'install.php', completionFiles: ['site/config.php'], cleanupPaths: ['install.php', 'site/install'],
+    downloadUrl: 'https://github.com/processwire/processwire/archive/refs/tags/3.0.261.zip', expectedSha256: 'b3539b97a46a1dc4a8a0fdb44a047815547a21c4c533460c832c714a626e3c32', payloadHints: ['processwire-3.0.261'], setupPath: 'install.php', completionFiles: ['site/config.php'], cleanupPaths: ['install.php', 'site/install'],
     adminPath: 'processwire/', adminLabel: 'Admin'
   },
   {
@@ -78,40 +79,33 @@ export const PREINSTALLED_APP_CATALOG: readonly InternalPreinstalledApp[] = [
     siteLabel: 'Forum', adminPath: 'admin/', adminLabel: 'Admin'
   },
   {
-    id: 'phpbb', name: 'phpBB', category: 'community', version: '3.3.19', license: 'GPL-2.0-only',
+    id: 'phpbb', name: 'phpBB', category: 'community', version: '3.3.20', license: 'GPL-2.0-only',
     description: 'A feature-rich forum with a large extension and style ecosystem.', website: 'https://www.phpbb.com/', setup: 'automatic', database: true,
     php: php('8.1', '8.3', ['mysqli'], ['curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'openssl', 'zip'], '8.4'),
-    downloadUrl: 'https://download.phpbb.com/pub/release/3.3/3.3.19/phpBB-3.3.19.zip',
-    downloadFallbacks: ['https://ftp.phpbb-fr.com/public/downloads/3.3/3.3.19/phpBB-3.3.19.zip'],
-    expectedSha256: '1530e5cabf7ecc9ecfaed3fa13da79f9e8a514623beafababc8800b5ce966de9', payloadHints: ['phpBB3'], setupPath: 'install/app.php', completionFiles: ['config.php'], cleanupPaths: ['install'],
+    downloadUrl: 'https://download.phpbb.com/pub/release/3.3/3.3.20/phpBB-3.3.20.zip',
+    downloadFallbacks: ['https://ftp.phpbb-fr.com/public/downloads/3.3/3.3.20/phpBB-3.3.20.zip'],
+    expectedSha256: '8542a2ac407051ebaa21546902baa8c6dda67736a5315eec0c2561a95dd68689', payloadHints: ['phpBB3'], setupPath: 'install/app.php', completionFiles: ['config.php'], cleanupPaths: ['install'],
     siteLabel: 'Forum', adminPath: 'adm/', adminLabel: 'Admin control panel'
   },
   {
-    id: 'mediawiki', name: 'MediaWiki', category: 'collaboration', version: '1.46.2', license: 'GPL-2.0-or-later',
+    id: 'mediawiki', name: 'MediaWiki', category: 'collaboration', version: '1.47.1', license: 'GPL-2.0-or-later',
     description: 'The battle-tested wiki engine that powers Wikipedia.', website: 'https://www.mediawiki.org/', setup: 'automatic', database: true,
     php: php('8.3', '8.4', ['fileinfo', 'intl', 'mbstring', 'mysqli'], ['curl', 'gd', 'openssl', 'sodium', 'zip'], '8.5'),
-    downloadUrl: 'https://releases.wikimedia.org/mediawiki/1.46/mediawiki-1.46.2.zip', expectedSha256: '4f4a5af4382d2732bfffe83ff891be83d1c76b4f9ea22bb4a1b7191e4fa80d3c', payloadHints: ['mediawiki-1.46.2'], setupPath: 'mw-config/index.php', completionFiles: ['LocalSettings.php'], cleanupPaths: ['mw-config'],
+    downloadUrl: 'https://releases.wikimedia.org/mediawiki/1.47/mediawiki-1.47.1.zip', expectedSha256: 'a4dda091f9fd5fb909b10fda5b24af250d8f9640e72c934e2bcfc98f304bc711', payloadHints: ['mediawiki-1.47.1'], setupPath: 'mw-config/index.php', completionFiles: ['LocalSettings.php'], cleanupPaths: ['mw-config'],
     siteLabel: 'Wiki', adminPath: 'index.php?title=Special:UserLogin', adminLabel: 'Admin login'
   },
   {
-    id: 'nextcloud', name: 'Nextcloud', category: 'collaboration', version: '35.0.2', license: 'AGPL-3.0-or-later',
-    description: 'Private file sync, calendars, contacts, and team collaboration.', website: 'https://nextcloud.com/', setup: 'automatic', database: true,
-    php: php('8.2', '8.4', ['curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'openssl', 'pdo_mysql', 'zip'], ['bz2', 'exif', 'gmp', 'sodium'], '8.4'),
-    downloadUrl: 'https://download.nextcloud.com/server/releases/nextcloud-35.0.2.zip', expectedSha256: '2f1dcec6a7cdab70346e80a823ccaaa2001a6085013d9f2ae0a2606fa38c2835', payloadHints: ['nextcloud'], completionFiles: ['config/config.php'],
-    siteLabel: 'Files', adminPath: 'login', adminLabel: 'Login'
-  },
-  {
-    id: 'matomo', name: 'Matomo', category: 'analytics', version: '5.14.2', license: 'GPL-3.0-or-later',
+    id: 'matomo', name: 'Matomo', category: 'analytics', version: '5.14.4', license: 'GPL-3.0-or-later',
     description: 'Privacy-first, self-hosted web analytics with full data ownership.', website: 'https://matomo.org/', setup: 'browser', database: true,
     php: php('8.1', '8.4', ['curl', 'gd', 'mbstring', 'mysqli', 'openssl', 'pdo_mysql'], ['fileinfo', 'intl', 'sodium', 'zip'], '8.4'),
-    downloadUrl: 'https://builds.matomo.org/matomo-5.14.2.zip', expectedSha256: 'd6ce9e2083f688741ecdccd9f13ca54761fc47592bd8926f1e2d3bcf45daeffb', payloadHints: ['matomo'], completionFiles: ['config/config.ini.php'],
+    downloadUrl: 'https://builds.matomo.org/matomo-5.14.4.zip', expectedSha256: 'a19d1c470d64909dadd5d81f15ff9b76588e5284afde469f2b206e8e13ef8503', payloadHints: ['matomo'], completionFiles: ['config/config.ini.php'],
     siteLabel: 'Analytics'
   },
   {
-    id: 'moodle', name: 'Moodle', category: 'learning', version: '5.3.0', license: 'GPL-3.0-or-later',
+    id: 'moodle', name: 'Moodle', category: 'learning', version: '5.3.2', license: 'GPL-3.0-or-later',
     description: 'A complete learning-management system for courses and classrooms.', website: 'https://moodle.org/', setup: 'automatic', database: true,
     php: php('8.3', '8.4', ['curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'mysqli', 'openssl', 'sodium', 'zip'], ['opcache'], '8.4'),
-    downloadUrl: 'https://packaging.moodle.org/stable503/moodle-5.3.zip', expectedSha256: 'fdb6c705ddf2d9bcc613d2ca8aa2c30dcfda6880ca09df5a054b8ea77c06833a', payloadHints: ['moodle'], webRoot: 'public', setupPath: 'install.php', completionFiles: ['config.php'],
+    downloadUrl: 'https://packaging.moodle.org/stable503/moodle-5.3.2.zip', expectedSha256: 'aa9450af7b1d17c352b177f2bade6a52d525fcfde3c2d98be781240757b6effb', payloadHints: ['moodle'], webRoot: 'public', setupPath: 'install.php', completionFiles: ['config.php'],
     adminPath: 'login/index.php', adminLabel: 'Admin login'
   },
   {
@@ -122,24 +116,24 @@ export const PREINSTALLED_APP_CATALOG: readonly InternalPreinstalledApp[] = [
     siteLabel: 'Store', adminPath: 'admin/', adminLabel: 'Admin'
   },
   {
-    id: 'prestashop', name: 'PrestaShop', category: 'commerce', version: '9.2.0', license: 'OSL-3.0',
+    id: 'prestashop', name: 'PrestaShop', category: 'commerce', version: '9.2.2', license: 'OSL-3.0',
     description: 'A full-featured open-source ecommerce platform.', website: 'https://www.prestashop-project.org/', setup: 'automatic', database: true,
     php: php('8.1', '8.4', ['curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'mysqli', 'openssl', 'pdo_mysql', 'zip'], ['opcache']),
-    downloadUrl: 'https://assets.prestashop3.com/dst/edition/corporate/9.2.0-6.0/prestashop_edition_classic_version_9.2.0-6.0.zip', expectedSha256: '81e1719181c4ebe29d54c7e914bc571f1883dd4cfd216f5b28bd30af5757105f', payloadHints: [], nestedArchive: 'prestashop.zip', setupPath: 'index.php', completionFiles: ['app/config/parameters.php'], cleanupPaths: ['install'],
+    downloadUrl: 'https://assets.prestashop3.com/dst/edition/corporate/9.2.2-7.0/prestashop_edition_classic_version_9.2.2-7.0.zip', expectedSha256: '05bc1506ff79b280ee25c4f30e995521354d865042054ebb64235b916fc9ba6b', payloadHints: [], nestedArchive: 'prestashop.zip', setupPath: 'index.php', completionFiles: ['app/config/parameters.php'], cleanupPaths: ['install'],
     siteLabel: 'Store', adminPath: 'admin-dev/', adminLabel: 'Admin'
   },
   {
-    id: 'freshrss', name: 'FreshRSS', category: 'collaboration', version: '1.30.4', license: 'AGPL-3.0-or-later',
+    id: 'freshrss', name: 'FreshRSS', category: 'collaboration', version: '1.31.0', license: 'AGPL-3.0-or-later',
     description: 'A fast, privacy-friendly feed reader for your own server.', website: 'https://freshrss.org/', setup: 'automatic', database: true,
-    php: php('8.1', '8.4', ['curl', 'fileinfo', 'mbstring', 'pdo_mysql'], ['gd', 'intl', 'zip']),
-    downloadUrl: 'https://github.com/FreshRSS/FreshRSS/archive/refs/tags/1.30.4.zip', expectedSha256: '1d83a97e828c14d9aed1abb774a6e831f494985cb35fe7569dda62ba9b0de6b3', payloadHints: ['FreshRSS-1.30.4'], webRoot: 'p', setupPath: 'i/index.php', completionFiles: ['data/config.php'],
+    php: php('8.2', '8.4', ['curl', 'fileinfo', 'mbstring', 'pdo_mysql'], ['gd', 'intl', 'zip']),
+    downloadUrl: 'https://github.com/FreshRSS/FreshRSS/archive/refs/tags/1.31.0.zip', expectedSha256: '33db641bec0127c7b71b0378de36eb540ddb8fa53eca4fe3a56d053e564fe08d', payloadHints: ['FreshRSS-1.31.0'], webRoot: 'p', setupPath: 'i/index.php', completionFiles: ['data/config.php'],
     siteLabel: 'Reader'
   },
   {
-    id: 'piwigo', name: 'Piwigo', category: 'gallery', version: '16.4.0', license: 'GPL-2.0-or-later',
+    id: 'piwigo', name: 'Piwigo', category: 'gallery', version: '16.5.0', license: 'GPL-2.0-or-later',
     description: 'A polished photo-gallery manager for personal and professional libraries.', website: 'https://piwigo.org/', setup: 'browser', database: true,
     php: php('8.1', '8.3', ['gd', 'mbstring', 'mysqli'], ['curl', 'exif', 'fileinfo', 'openssl', 'zip'], '8.4'),
-    downloadUrl: 'https://piwigo.org/download/dlcounter.php?code=16.4.0', expectedSha256: '72c58a337a1a0639b6ad8dc8f5900a2781fc19091b60ae157eb2ee58c5431c17', payloadHints: ['piwigo'], setupPath: 'install.php', completionFiles: ['local/config/database.inc.php'],
+    downloadUrl: 'https://piwigo.org/download/dlcounter.php?code=16.5.0', expectedSha256: '09bffe6274c19fdfe007ce52af9a09e9f453ac86ee965a9bb58df4ed86a1e1fa', payloadHints: ['piwigo'], setupPath: 'install.php', completionFiles: ['local/config/database.inc.php'],
     siteLabel: 'Gallery', adminPath: 'admin.php', adminLabel: 'Admin'
   },
   {
@@ -150,10 +144,10 @@ export const PREINSTALLED_APP_CATALOG: readonly InternalPreinstalledApp[] = [
     siteLabel: 'Repositories'
   },
   {
-    id: 'privatebin', name: 'PrivateBin', category: 'developer', version: '2.1.0', license: 'Zlib',
+    id: 'privatebin', name: 'PrivateBin', category: 'developer', version: '2.1.1', license: 'Zlib',
     description: 'A minimalist encrypted pastebin. No database and no accounts — share notes locally like Pastebin, privately.', website: 'https://privatebin.info/', setup: 'automatic', account: false, database: false,
     php: php('8.1', '8.4', ['mbstring', 'openssl'], ['gd']),
-    downloadUrl: 'https://github.com/PrivateBin/PrivateBin/archive/refs/tags/2.1.0.zip', expectedSha256: '36c4478c35246d68fb6ca1bbdf3d47c0fd08967f72315b89316678914efcdc89', payloadHints: ['PrivateBin-2.1.0'], completionFiles: ['cfg/conf.php'],
+    downloadUrl: 'https://github.com/PrivateBin/PrivateBin/archive/refs/tags/2.1.1.zip', expectedSha256: '146a2dc0742b9772860a645000f2d1f4198aa1757a298c47844991d0ff457985', payloadHints: ['PrivateBin-2.1.1'], completionFiles: ['cfg/conf.php'],
     siteLabel: 'Pastes'
   }
 ]

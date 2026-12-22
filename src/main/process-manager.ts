@@ -1,6 +1,8 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access } from 'node:fs/promises'
+import { connect } from 'node:net'
+import { join } from 'node:path'
 import type { AutoRestartDelayMs, ServiceId, ServiceStatus } from '../shared/types'
 import type { JsonStore } from './store'
 import type { LogBuffer } from './logs'
@@ -8,6 +10,8 @@ import { inspectPort } from './ports'
 import { runtimePaths } from './paths'
 import type { ConfigManager } from './config-manager'
 import { isHarmlessMariaDbLine } from './mariadb-output'
+import { runMariaDbClient } from './mariadb-password'
+import { stopRuntimeProcesses } from './runtime-lock'
 
 const execFileAsync = promisify(execFile)
 
@@ -43,6 +47,34 @@ export function classifyServiceOutput(output: string, stopping = false): 'info' 
   return result
 }
 
+/** php.exe exits 0 even when php.ini is broken, so the verdict has to come from its output. */
+export function phpValidationResult(code: number | null, output: string): { ok: boolean; output: string } {
+  const problems = output.split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => /syntax error|(?:PHP )?(?:Warning|Fatal error|Parse error):|unable to load/i.test(line))
+  if (problems.length) return { ok: false, output: [...new Set(problems)].join('\n') }
+  return code === 0
+    ? { ok: true, output: output.split(/\r?\n/)[0]?.trim() ? `Configuration is valid. ${output.split(/\r?\n/)[0].trim()}` : 'Configuration is valid.' }
+    : { ok: false, output: output.trim() || `Exited with code ${code}.` }
+}
+
+/** mariadbd --help --verbose prints several hundred lines; keep only what matters. */
+export function mariaDbValidationResult(code: number | null, output: string): { ok: boolean; output: string } {
+  const problems = output.split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => /\[ERROR\]|unknown (?:variable|option)|error while setting value/i.test(line))
+  if (problems.length) return { ok: false, output: [...new Set(problems)].join('\n') }
+  return code === 0 ? { ok: true, output: 'Configuration is valid.' } : { ok: false, output: output.trim().slice(-2000) || `Exited with code ${code}.` }
+}
+
+function acceptsConnections(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: '127.0.0.1', port })
+    const finish = (ok: boolean) => { socket.destroy(); resolve(ok) }
+    socket.setTimeout(500, () => finish(false))
+    socket.once('connect', () => finish(true))
+    socket.once('error', () => finish(false))
+  })
+}
+
 export class ProcessManager {
   private children = new Map<ServiceId, ChildProcessWithoutNullStreams>()
   private statuses = new Map<ServiceId, ServiceStatus>()
@@ -50,6 +82,7 @@ export class ProcessManager {
   private intentionalStops = new Set<ServiceId>()
   private restartTimers = new Map<ServiceId, ReturnType<typeof setTimeout>>()
   private diagnostics = new Map<ServiceId, string[]>()
+  private started = new Set<ServiceId>()
 
   constructor(
     private readonly store: JsonStore,
@@ -70,6 +103,21 @@ export class ProcessManager {
 
   status(id: ServiceId): ServiceStatus {
     return { ...this.statuses.get(id)! }
+  }
+
+  /** Show newly saved ports on services that are not running yet. */
+  async refreshPorts(): Promise<void> {
+    const settings = await this.store.getSettings()
+    for (const [id, port] of [['apache', settings.apachePort], ['mariadb', settings.mariadbPort]] as const) {
+      const state = this.statuses.get(id)?.state
+      if (state === 'stopped' || state === 'error') this.update(id, { port })
+    }
+  }
+
+  /** Re-read the MariaDB version after its files were updated. */
+  async refreshVersions(): Promise<void> {
+    const paths = runtimePaths(await this.store.getSettings())
+    this.update('mariadb', { version: await this.readMariaDbVersion(paths.mariadbExe) })
   }
 
   subscribe(listener: StatusListener): () => void {
@@ -94,10 +142,13 @@ export class ProcessManager {
       return this.update(id, { state: 'error', message: `${id === 'apache' ? 'Apache' : 'MariaDB'} is not installed.` })
     }
     if (settings.checkPortsBeforeStart) {
-      const portState = await inspectPort(port)
-      if (!portState.available) {
+      // Apache also binds the HTTPS port and exits when either one is taken.
+      const required = id === 'apache' ? [...new Set([port, settings.apacheSslPort])] : [port]
+      for (const candidate of required) {
+        const portState = await inspectPort(candidate)
+        if (portState.available) continue
         const owner = portState.processName ? ` by ${portState.processName} (PID ${portState.pid})` : ''
-        return this.update(id, { state: 'error', message: `Port ${port} is already in use${owner}.` })
+        return this.update(id, { state: 'error', port, message: `Port ${candidate} is already in use${owner}. Stop that program or choose another port in Settings.` })
       }
     }
 
@@ -118,6 +169,7 @@ export class ProcessManager {
     const cwd = id === 'apache' ? paths.apache : paths.mariadb
     const child = spawn(executable, args, { cwd, windowsHide: true, stdio: 'pipe' })
     this.children.set(id, child)
+    this.started.add(id)
     this.diagnostics.set(id, [])
     child.stdout.on('data', (data) => this.logs.add(id, 'info', data.toString()))
     child.stderr.on('data', (data) => {
@@ -141,7 +193,11 @@ export class ProcessManager {
       void this.handleExit(id, code, intentional, diagnostic)
     })
     await new Promise((resolve) => setTimeout(resolve, 350))
-    if (child.exitCode === null) {
+    // Report "running" once connections are accepted, so opening a site right away works.
+    for (let attempt = 0; id === 'apache' && attempt < 40 && child.exitCode === null && !this.intentionalStops.has(id) && !(await acceptsConnections(port)); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+    if (child.exitCode === null && !this.intentionalStops.has(id)) {
       this.logs.add(id, 'info', `${this.label(id)} started on port ${port} (PID ${child.pid}).`)
       return this.update(id, { state: 'running', pid: child.pid ?? null, port, startedAt: new Date().toISOString() })
     }
@@ -154,21 +210,21 @@ export class ProcessManager {
     if (child) {
       this.intentionalStops.add(id)
       this.update(id, { state: 'stopping' })
-      if (process.platform === 'win32' && child.pid) {
+      if (id === 'mariadb' && await this.shutdownMariaDb(child)) {
+        // Clean shutdown: InnoDB flushed its data and no crash recovery is needed.
+      } else if (process.platform === 'win32' && child.pid) {
         spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
       } else child.kill('SIGTERM')
-      await Promise.race([
-        new Promise<void>((resolve) => child.once('exit', () => resolve())),
-        new Promise<void>((resolve) => setTimeout(resolve, 4000))
-      ])
-      if (child.exitCode === null) child.kill('SIGKILL')
+      await this.waitForExit(child, 4000)
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       this.children.delete(id)
     }
-    if (process.platform === 'win32') {
-      const names = id === 'apache' ? ['httpd.exe'] : ['mariadbd.exe', 'mysqld.exe']
-      for (const name of names) {
-        try { await execFileAsync('taskkill.exe', ['/IM', name, '/F'], { windowsHide: true }) } catch { /* already gone */ }
-      }
+    // Clear orphans left by an earlier WeebX session. Only executables inside
+    // this runtime qualify; other Apache or MySQL installations are untouched.
+    if (this.started.has(id) || await this.portBusy(id)) {
+      const settings = await this.store.getSettings()
+      await stopRuntimeProcesses(settings.runtimeRoot, id === 'apache' ? ['httpd.exe'] : ['mariadbd.exe', 'mysqld.exe'])
+      this.started.delete(id)
     }
     return this.update(id, { state: 'stopped', pid: null, startedAt: null, message: undefined })
   }
@@ -187,7 +243,7 @@ export class ProcessManager {
     const settings = await this.store.getSettings()
     const paths = runtimePaths(settings)
     const command = kind === 'apache' ? paths.apacheExe : kind === 'php' ? paths.phpExe : paths.mariadbExe
-    const args = kind === 'apache' ? ['-t', '-f', paths.apacheConf] : kind === 'php' ? ['-n', '-c', paths.phpIni, '-v'] : [`--defaults-file=${paths.mariadbConf}`, '--help', '--verbose']
+    const args = kind === 'apache' ? ['-t', '-f', paths.apacheConf] : kind === 'php' ? ['-c', paths.phpIni, '-v'] : [`--defaults-file=${paths.mariadbConf}`, '--help', '--verbose']
     try { await access(command) } catch { return { ok: false, output: `${kind} executable is not installed.` } }
     return new Promise((resolve) => {
       const child = spawn(command, args, { windowsHide: true })
@@ -195,8 +251,39 @@ export class ProcessManager {
       child.stdout.on('data', (data) => { output += data })
       child.stderr.on('data', (data) => { output += data })
       child.once('error', (error) => resolve({ ok: false, output: error.message }))
-      child.once('close', (code) => resolve({ ok: code === 0, output: output.trim() || (code === 0 ? 'Configuration is valid.' : `Exited with code ${code}.`) }))
+      child.once('close', (code) => resolve(kind === 'php'
+        ? phpValidationResult(code, output)
+        : kind === 'mariadb'
+          ? mariaDbValidationResult(code, output)
+          : { ok: code === 0, output: output.trim() || (code === 0 ? 'Configuration is valid.' : `Exited with code ${code}.`) }))
     })
+  }
+
+  private waitForExit(child: ChildProcessWithoutNullStreams, timeout: number): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, timeout)
+      child.once('exit', () => { clearTimeout(timer); resolve() })
+    })
+  }
+
+  /** Ask MariaDB to stop itself. Returns false when it must be terminated instead. */
+  private async shutdownMariaDb(child: ChildProcessWithoutNullStreams): Promise<boolean> {
+    try {
+      const settings = await this.store.getSettings()
+      const admin = join(runtimePaths(settings).mariadb, 'bin', 'mariadb-admin.exe')
+      await access(admin)
+      await runMariaDbClient(settings, ['shutdown'], '127.0.0.1', settings.mariadbPassword, admin, 8000)
+      await this.waitForExit(child, 20000)
+      return child.exitCode !== null
+    } catch {
+      return false
+    }
+  }
+
+  private async portBusy(id: ServiceId): Promise<boolean> {
+    const settings = await this.store.getSettings()
+    return !(await inspectPort(id === 'apache' ? settings.apachePort : settings.mariadbPort)).available
   }
 
   private update(id: ServiceId, patch: Partial<ServiceStatus>): ServiceStatus {

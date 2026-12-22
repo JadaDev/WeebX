@@ -1,31 +1,33 @@
-# WeebX 2.2.20
+# WeebX 2.3.0
 
 WeebX is a **Local Web Hosting Stack Manager for Windows**. It brings Apache, multiple PHP runtimes, MariaDB, phpMyAdmin, virtual hosts, configuration, permissions, logs, portability, and service recovery into one desktop control panel.
 
 WeebX is designed for both local development and real website hosting. Development is the default environment; a hardened **Live / Production** profile is always one click away.
 
 Website: [weebx.jadadev.com](https://weebx.jadadev.com/)  
+Source code: [github.com/JadaDev/WeebX](https://github.com/JadaDev/WeebX)  
 License: MIT
 
-## Screenshot
+## What's new in 2.3.0
 
-![WeebX screenshot](docs/screenshot.png)
-
-## Video
-
-### WeebX Walkthrough
-
-Watch WeebX in action! See how to manage Apache, MariaDB (MySQL), PHP, virtual hosts, and more.
-
-https://github.com/user-attachments/assets/a8205b58-199b-413c-bf54-ad81d04361f0
+- **Remote desktops and small screens.** The panel no longer collapses into the sidebar when the window is narrower than 1120 pixels, which is what RDP and VNC sessions usually provide. The layout adapts down to 720 × 520, the window always fits the visible desktop, and WeebX draws in software on Remote Desktop. For VNC and virtual machines, turn on **Settings → Compatibility rendering** if the window looks wrong.
+- **Updated stack.** Apache 2.4.72, MariaDB 12.3.4, PHP 8.2.37, 8.3.38, 8.4.29 and 8.5.14, plus the new PHP 8.6 branch. These include upstream security fixes for Apache, PHP, and MariaDB. Most apps in the library were updated too.
+- **Updates from the dashboard.** WeebX tells you when a bundled component is newer than the installed one and updates it offline. A failed update puts the previous files back and restarts your services.
+- **Your configuration is kept.** Updating WeebX, switching PHP, or saving Settings no longer resets `httpd.conf`, `httpd-vhosts.conf`, `my.ini`, or `php.ini`.
+- **PHP upkeep.** Move the server and its isolated sites to a newer patch in one step, remove versions nothing uses, and see when a branch leaves security support.
+- **Safe next to XAMPP.** First-run setup and password changes work on a private port, so another MySQL or MariaDB server on port 3306 is never modified, and setup finishes even when that port is taken. Pick a free port in Settings afterwards.
+- **App library fixes.** Isolated sites report the correct script path to PHP, which current Drupal releases need. Nextcloud left the library because it does not support Windows servers. OpenCart is really installed instead of only being reported as installed, incomplete downloads and extractions are detected, and isolated sites write full Apache access logs.
+- **HTTPS from PHP works.** Each bundled PHP version ships Mozilla's certificate list, so cURL requests from your sites no longer fail with error 60.
+- **Changing the MariaDB port works.** Earlier versions damaged `my.ini` when the port changed, so MariaDB kept using 3306. WeebX repairs affected files on its next start, and the port saved in Settings then takes effect.
+- **Safer service control.** Stopping WeebX services no longer touches other Apache or MariaDB servers on the same computer, MariaDB shuts down cleanly, and only one copy of WeebX runs at a time.
 
 ## Included stack
 
 | Component | Included version |
 | --- | --- |
-| Apache HTTP Server | 2.4.69 |
-| PHP x64 NTS | 8.2.35, 8.3.36, 8.4.27, 8.5.12 |
-| MariaDB Server | 12.3.3 |
+| Apache HTTP Server | 2.4.72 |
+| PHP x64 NTS | 8.2.37, 8.3.38, 8.4.29, 8.5.14 (default), 8.6.1 |
+| MariaDB Server | 12.3.4 |
 | phpMyAdmin | 5.2.3 |
 
 MariaDB is the community-developed, open-source fork of MySQL used by WeebX. It is compatible with the MySQL protocol and PHP drivers, but the product and user interface call the database by its accurate name: **MariaDB**.
@@ -34,7 +36,7 @@ MariaDB is the community-developed, open-source fork of MySQL used by WeebX. It 
 
 WeebX supports Windows 10 and Windows 11 x64.
 
-1. Run the versioned MSI (`WeebX-2.2.20-x64.msi`). The wizard shows WeebX-branded pages, requires license acceptance (I accept / I do not accept), and lets you choose the install folder.
+1. Run the versioned MSI (`WeebX-2.3.0-x64.msi`). The wizard shows WeebX-branded pages, requires license acceptance (I accept / I do not accept), and lets you choose the install folder.
 2. Open WeebX and let it prepare the bundled runtime.
 3. Complete first-run MariaDB setup:
    - keep the generated strong password;
@@ -49,10 +51,11 @@ The hosting runtime is installed to `C:\WeebX` by default. This keeps the famili
 C:\WeebX\
 ├─ apache\
 ├─ php\
-│  ├─ 8.2.35\
-│  ├─ 8.3.36\
-│  ├─ 8.4.27\
-│  └─ 8.5.12\
+│  ├─ 8.2.37\
+│  ├─ 8.3.38\
+│  ├─ 8.4.29\
+│  ├─ 8.5.14\
+│  └─ 8.6.1\
 ├─ mariadb\
 │  └─ data\
 ├─ htdocs\
@@ -104,12 +107,12 @@ MariaDB listens on `127.0.0.1` by default, `LOCAL INFILE` is disabled, anonymous
 
 ### Pre-installed apps
 
-- Browse a searchable, categorized library of 17 open-source applications, including WordPress, Joomla, Drupal, MyBB, phpBB, MediaWiki, Nextcloud, Matomo, Moodle, OpenCart, PrestaShop, Grav, ProcessWire, FreshRSS, Piwigo, GitList, and PrivateBin.
+- Browse a searchable, categorized library of 16 open-source applications, including WordPress, Joomla, Drupal, MyBB, phpBB, MediaWiki, Matomo, Moodle, OpenCart, PrestaShop, Grav, ProcessWire, FreshRSS, Piwigo, GitList, and PrivateBin.
 - Choose a dedicated dated folder such as `htdocs\wordpress10312026` with its own Apache virtual host, or install onto the main website in `htdocs\main-site`. Dedicated installs keep a clean editable hostname (`wordpress.localhost` or `wordpress.example.com`) — the date is only in the folder name. A main-site install is served at `localhost` / `127.0.0.1`, so the dashboard Website button opens that app. You can empty `htdocs\main-site` first, or replace matching files and leave extra files in place. Only one catalog app can occupy the main site; phpMyAdmin stays at `/phpmyadmin`. Reserved `.localhost` names resolve automatically; other names can be mapped in the Windows hosts file or pointed at this machine with a DNS A record, then edited later from the app, Sites, or `C:\Windows\System32\drivers\etc\hosts`.
 - Select a compatible installed PHP version, inspect required modules, and add optional modules before installation. Required modules cannot be accidentally disabled.
 - Choose HTTP, local HTTPS, HTTP-to-HTTPS redirection, Windows hosts-file mapping, Production or Development PHP behavior, process-function blocking, and `.user.ini` policy from the wizard, then change those access settings later from Installed apps or Sites.
 - Generate editable database and username defaults while WeebX creates a random encrypted password and a least-privilege MariaDB identity.
-- Complete WordPress, Joomla, Drupal, Grav, phpBB, MediaWiki, Nextcloud, Moodle, OpenCart, PrestaShop, FreshRSS, GitList, and PrivateBin automatically through each project’s official CLI, install API, or local configuration, including site title and an administrator account when the app needs one. GitList writes a local Git browser with a sample repository when Git is installed. PrivateBin writes a no-account encrypted pastebin. Matomo, ProcessWire, MyBB, and Piwigo keep their own browser installers, labeled **Manual finish**, and open at the correct local setup page with the server already prepared.
+- Complete WordPress, Joomla, Drupal, Grav, phpBB, MediaWiki, Moodle, OpenCart, PrestaShop, FreshRSS, GitList, and PrivateBin automatically through each project’s official CLI, install API, or local configuration, including site title and an administrator account when the app needs one. GitList writes a local Git browser with a sample repository when Git is installed. PrivateBin writes a no-account encrypted pastebin. Matomo, ProcessWire, MyBB, and Piwigo keep their own browser installers, labeled **Manual finish**, and open at the correct local setup page with the server already prepared.
 - Download SHA-256-pinned releases only from an explicit allowlist of official distribution hosts, retry a checksum-pinned mirror when an official host returns HTTP 403 or 404, reject redirects to other hosts, and reject excessive archive entries, files, compression ratios, expanded sizes, and path traversal.
 - Keep browser installers local-only until their generated configuration is verified, then remove known installer folders and enable normal site access.
 - Track validation, download, extraction, provisioning, configuration, completion, rollback, and uninstall events in a persistent application audit trail.
@@ -136,6 +139,7 @@ MariaDB listens on `127.0.0.1` by default, `LOCAL INFILE` is disabled, anonymous
 - Keep a separate `php.ini` and extension set for every version.
 - Search and toggle PHP extensions and Apache modules.
 - Tune memory, uploads, post size, execution time, input time, file count, and input variables.
+- Move the server and isolated sites from an older patch to the newest one in the same branch, and remove PHP versions nothing uses.
 - Discover current releases from PHP's official Windows release metadata.
 - Automatically select the correct Windows **x64 NTS** build used by WeebX's CGI integration.
 - Verify every automatic PHP download against PHP's published SHA-256 checksum before extraction.
@@ -216,7 +220,7 @@ NTFS permissions protect files from other Windows accounts; they do not sandbox 
 - MariaDB's optional feedback plugin is explicitly disabled.
 - phpMyAdmin uses cookie authentication with no stored database password and a short login-cookie lifetime.
 - PHP diagnostics are local-only and redact private paths; environment variables are never printed.
-- Session upload progress is disabled in both profiles, following PHP's current defense-in-depth guidance for the bundled October 2026 security releases.
+- Session upload progress is disabled in both profiles, following PHP's current defense-in-depth guidance for the bundled security releases.
 - The bundled public welcome page contains no credentials, database errors, private paths, or detailed server versions in Live / Production.
 - New runtime files receive the Private NTFS preset automatically when Windows permits it.
 
@@ -257,7 +261,7 @@ npm run dist
 
 `npm run dist` is the production release path. It requires a trusted Windows code-signing certificate, signs WeebX.exe, the no-admin NSIS Setup EXE, and the enterprise MSI, then rejects the release unless every signature is valid and uses the same certificate. Release artifacts are assembled in `release\WeebX` only after these checks. Third-party packages come from the official PHP for Windows, Apache Lounge, MariaDB, and phpMyAdmin distribution channels and are verified with pinned SHA-256 hashes.
 
-For isolated local development only, `npm run dist:unsigned` creates unsigned test packages. Never upload or distribute that output. Any unsigned 2.2.20 artifacts must be replaced by a signed production rebuild before public use; source-level retry logic cannot establish publisher trust for an unsigned executable.
+For isolated local development only, `npm run dist:unsigned` creates unsigned test packages. Never upload or distribute that output. Any unsigned 2.3.0 artifacts must be replaced by a signed production rebuild before public use; source-level retry logic cannot establish publisher trust for an unsigned executable.
 
 The public website is in `website\WeebX`. Release files belong in `website\WeebX\Files`; direct access to that directory is denied and downloads pass through the validated endpoint.
 

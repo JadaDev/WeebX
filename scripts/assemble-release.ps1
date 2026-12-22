@@ -68,6 +68,9 @@ New-Item -ItemType Directory -Path $website -Force | Out-Null
 New-Item -ItemType Directory -Path $portable -Force | Out-Null
 Get-ChildItem -LiteralPath $unpacked -Force | Copy-Item -Destination $portable -Recurse -Force
 Copy-Item -Path (Join-Path $repo 'website\WeebX') -Destination (Join-Path $website 'WeebX') -Recurse -Force
+# The live server owns its download counter. Uploading a local copy would reset it.
+$counter = Join-Path $website 'WeebX\_data\.download-stats.php'
+if (Test-Path -LiteralPath $counter) { Remove-Item -LiteralPath $counter -Force }
 $filesDir = Join-Path $website 'WeebX\Files'
 New-Item -ItemType Directory -Path $filesDir -Force | Out-Null
 Copy-FileIfChanged -Source $msi.FullName -Destination (Join-Path $filesDir 'WeebX-Installer-x64.msi')
@@ -79,11 +82,15 @@ $zip = Join-Path $release 'WeebX.zip'
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Push-Location $releaseFull
 try {
-  & tar.exe -a -cf 'WeebX.zip' 'WeebX'
+  # Windows' own tar writes real ZIP files. Git's tar.exe, when first on PATH, writes a TAR with a .zip name.
+  & (Join-Path $env:SystemRoot 'System32\tar.exe') -a -cf 'WeebX.zip' 'WeebX'
   if ($LASTEXITCODE -ne 0) { throw "Creating WeebX.zip failed with exit code $LASTEXITCODE." }
 } finally {
   Pop-Location
 }
+$stream = [System.IO.File]::OpenRead($zip)
+try { $isZip = $stream.ReadByte() -eq 0x50 -and $stream.ReadByte() -eq 0x4B } finally { $stream.Dispose() }
+if (-not $isZip) { throw "$zip is not a ZIP archive." }
 Copy-FileIfChanged -Source $zip -Destination (Join-Path $filesDir 'WeebX.zip')
 Copy-FileIfChanged -Source $zip -Destination (Join-Path $websiteFiles 'WeebX.zip')
 $checksums = @(

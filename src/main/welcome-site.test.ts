@@ -18,7 +18,7 @@ describe('welcome site', () => {
     await writeFile(join(folder, 'index.php'), '<?php\n$version = PHP_VERSION;\n?><h1>WeebX is running</h1>', 'utf8')
     await writeFile(join(custom, 'index.php'), '<?php echo "my project";', 'utf8')
 
-    const settings = { apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPassword: 'Strong!Password123', activePhpVersion: '8.5.12', phpProfile: 'production' as const, setupComplete: true }
+    const settings = { apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPassword: 'Strong!Password123', activePhpVersion: '8.5.14', phpProfile: 'production' as const, setupComplete: true }
     await ensureWelcomeSite(folder, settings)
     await ensureWelcomeSite(custom, settings)
 
@@ -26,6 +26,8 @@ describe('welcome site', () => {
     expect(upgraded).toContain('WEEBX_HOME_PAGE')
     expect(upgraded).toContain('phpmyadmin')
     expect(upgraded).toContain('phpinfo.php')
+    expect(upgraded).toContain('https://weebx.jadadev.com/')
+    expect(upgraded).toContain('https://github.com/JadaDev/WeebX')
     expect(await readFile(join(folder, 'phpinfo.php'), 'utf8')).toContain('WEEBX_PHPINFO_PAGE')
     const runtime = JSON.parse(await readFile(join(folder, 'assets', '.weebx-runtime.json'), 'utf8'))
     expect(runtime.mariadbPort).toBe(3306)
@@ -39,7 +41,15 @@ describe('welcome site', () => {
     const folder = join(tmpdir(), `weebx-home-public-${Date.now()}`)
     await mkdir(join(folder, 'public'), { recursive: true })
     await writeFile(join(folder, 'public', 'index.php'), '<?php echo "gitlist";', 'utf8')
-    await ensureWelcomeSite(folder, { apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPassword: 'Strong!Password123', activePhpVersion: '8.5.12', phpProfile: 'production', setupComplete: true })
+    await ensureWelcomeSite(folder, { apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPassword: 'Strong!Password123', activePhpVersion: '8.5.14', phpProfile: 'production', setupComplete: true })
+    await expect(readFile(join(folder, 'index.php'), 'utf8')).rejects.toThrow()
+  })
+
+  it('does not put a welcome page in front of a static website', async () => {
+    const folder = join(tmpdir(), `weebx-home-static-${Date.now()}`)
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'index.html'), '<h1>Mine</h1>', 'utf8')
+    await ensureWelcomeSite(folder, { apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPassword: '', activePhpVersion: '8.5.14', phpProfile: 'production', setupComplete: true })
     await expect(readFile(join(folder, 'index.php'), 'utf8')).rejects.toThrow()
   })
 
@@ -48,7 +58,7 @@ describe('welcome site', () => {
     await mkdir(join(folder, 'assets'), { recursive: true })
     await writeFile(join(folder, 'assets', 'weebx-logo.png'), 'existing-logo')
     await writeFile(join(folder, 'index.php'), '<?php echo "my project";', 'utf8')
-    await expect(ensureWelcomeSite(folder, { apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPassword: 'Strong!Password123', activePhpVersion: '8.5.12', phpProfile: 'production', setupComplete: true })).resolves.toBeUndefined()
+    await expect(ensureWelcomeSite(folder, { apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPassword: 'Strong!Password123', activePhpVersion: '8.5.14', phpProfile: 'production', setupComplete: true })).resolves.toBeUndefined()
   })
 
   it('removes leftover WeebX welcome files from the htdocs root', async () => {

@@ -16,16 +16,18 @@ import { generateStrongPassword } from './security'
 import { runMariaDbClient } from './mariadb-password'
 import { siteDatabaseCredential, siteProfileOptions, siteProfilePaths } from './site-profile'
 import { downloadTrustedHttps } from './secure-download'
+import { WEEBX_VERSION } from '../shared/version'
 import { configureCatalogApp, repairGitListFiles, siteUrl } from './app-installers'
 
 type ProgressListener = (progress: PreinstalledAppProgress) => void
 export const APP_DOWNLOAD_HOSTS = new Set([
   'downloads.wordpress.org', 'downloads.joomla.org', 'update.joomla.org', 'ftp.drupal.org', 'github.com', 'codeload.github.com',
   'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'getgrav.org', 'download.phpbb.com', 'ftp.phpbb-fr.com',
-  'releases.wikimedia.org', 'download.nextcloud.com', 'builds.matomo.org', 'download.moodle.org', 'packaging.moodle.org', 'piwigo.org',
+  'releases.wikimedia.org', 'builds.matomo.org', 'download.moodle.org', 'packaging.moodle.org', 'piwigo.org',
   'assets.prestashop3.com'
 ])
-const APP_DOWNLOAD_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 WeebX-Apps'
+// Some hosts, such as Wikimedia, refuse clients that pretend to be a browser.
+const APP_DOWNLOAD_USER_AGENT = `WeebX/${WEEBX_VERSION} (Windows; app installer)`
 const SAFE_DEFAULT_ENTRIES = new Set(['index.php', 'phpinfo.php', 'assets', 'phpmyadmin', 'main-site'])
 const SAFE_MAIN_SITE_ENTRIES = new Set(['index.php', 'phpinfo.php', 'assets'])
 const PRESERVED_DEFAULT_ENTRIES = new Set(['phpmyadmin', 'main-site'])
@@ -66,6 +68,27 @@ export function isRecoverableVhostPlaceholder(entries: string[], content: string
 export function usesAutomaticLocalhostResolution(domain: string): boolean {
   const normalized = domain.trim().toLowerCase().replace(/\.$/, '')
   return normalized === 'localhost' || normalized.endsWith('.localhost')
+}
+
+export async function extractAppArchive(archive: string, destination: string): Promise<void> {
+  if (process.platform !== 'win32') throw new Error('Pre-installed app extraction currently requires Windows.')
+  const script = [
+    // Without Stop, a file that cannot be written is skipped and the script still exits 0.
+    '& { param($archive,$destination) $ErrorActionPreference="Stop";', 'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
+    '$root=[IO.Path]::GetFullPath($destination+[IO.Path]::DirectorySeparatorChar);', '$zip=[IO.Compression.ZipFile]::OpenRead($archive);',
+    'try { $total=0; $count=0; foreach($entry in $zip.Entries){ $count++; if($count -gt 100000){throw "Archive contains too many files"}; if($entry.Length -gt 1073741824){throw "Archive entry exceeds 1 GB"}; if($entry.CompressedLength -gt 0 -and $entry.Length/$entry.CompressedLength -gt 1000){throw "Suspicious archive compression ratio"}; $total += $entry.Length; if($total -gt 2147483648){throw "Expanded archive exceeds 2 GB"};',
+    '$target=[IO.Path]::GetFullPath([IO.Path]::Combine($destination,$entry.FullName)); if(-not $target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){throw "Unsafe archive path"};',
+    'if([string]::IsNullOrEmpty($entry.Name)){[IO.Directory]::CreateDirectory($target)|Out-Null}else{[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))|Out-Null;',
+    '$input=$entry.Open(); try{$output=[IO.File]::Open($target,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None); try{$input.CopyTo($output)}finally{$output.Dispose()}}finally{$input.Dispose()}}}',
+    '} finally {$zip.Dispose()} }'
+  ].join(' ')
+  await new Promise<void>((resolvePromise, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script, archive, destination], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+    let error = ''
+    child.stderr.on('data', (value) => { error += value })
+    child.once('error', reject)
+    child.once('close', (code) => code === 0 ? resolvePromise() : reject(new Error(/Could not find a part of the path|path is too long|PathTooLong/i.test(error.replace(/\s+/g, ' ')) ? 'This application has file names that are too long for the current WeebX folder. Move WeebX to a shorter path, such as C:\\WeebX, and try again.' : error.trim() || 'Could not extract the app archive.')))
+  })
 }
 
 export function isRetryableDownloadFailure(error: unknown): boolean {
@@ -402,13 +425,14 @@ export class PreinstalledAppManager {
         if (entries.length) throw new Error(`The folder “${folderName}” is not empty. Try installing again so WeebX can pick the next dated folder.`)
       }
 
-      const tempRoot = join(settings.runtimeRoot, 'tmp', 'apps', installId)
+      // Short names leave room for deep application folders below the Windows path limit.
+      const tempRoot = join(settings.runtimeRoot, 'tmp', 'apps', installId.slice(0, 8))
       const archive = join(tempRoot, 'package.zip')
-      staged = join(tempRoot, 'extracted')
+      staged = join(tempRoot, 'x')
       await mkdir(staged, { recursive: true })
       const digest = await this.download(app, archive, installId)
       this.emit(installId, app.id, 'extracting', 48, `${app.expectedSha256 ? 'Checksum verified' : 'HTTPS download hashed'} (${digest.slice(0, 12)}…). Extracting safely.`)
-      await this.extractArchive(archive, staged)
+      await extractAppArchive(archive, staged)
       const payload = await this.findPayload(staged, app.payloadHints)
       await this.assertPayload(payload)
       if (onMainSite) {
@@ -424,10 +448,10 @@ export class PreinstalledAppManager {
       const runtime = catalogRuntimePolicy(app.id)
       const isolation: SiteIsolationDraft = {
         phpVersion: request.phpVersion, phpProfile: request.phpProfile ?? 'production', phpExtensions: request.phpExtensions,
-        memoryLimit: app.id === 'nextcloud' || app.id === 'moodle' ? '512M' : '256M',
-        maxExecutionTime: app.id === 'nextcloud' || app.id === 'moodle' ? 300 : 120,
+        memoryLimit: app.id === 'moodle' ? '512M' : '256M',
+        maxExecutionTime: app.id === 'moodle' ? 300 : 120,
         maxInputTime: 120, maxInputVars: app.id === 'prestashop' ? 10000 : 5000,
-        uploadMaxFilesize: app.id === 'nextcloud' ? '512M' : '128M', postMaxSize: app.id === 'nextcloud' ? '512M' : '128M', maxFileUploads: 40,
+        uploadMaxFilesize: '128M', postMaxSize: '128M', maxFileUploads: 40,
         openBasedir: runtime.openBasedir, disableDangerousFunctions: app.id === 'gitlist' ? false : request.disableDangerousFunctions !== false, allowUserIni: request.allowUserIni === true, permissionPreset: 'private', customIni: runtime.customIni,
         database: app.database ? { databaseName: request.databaseName!, username: request.databaseUsername!, access: 'read-write', password: databasePassword } : undefined
       }
@@ -624,6 +648,8 @@ export class PreinstalledAppManager {
         if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/i.test(String(raw.adminUsername ?? ''))) throw new Error('Administrator username must be 3–32 safe characters.')
         if (String(raw.adminPassword ?? '').length < 12) throw new Error('Administrator password must be at least 12 characters.')
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(raw.adminEmail ?? ''))) throw new Error('Enter a valid administrator email address.')
+        if (app.id === 'opencart' && String(raw.adminPassword).length > 20) throw new Error('OpenCart accepts administrator passwords of up to 20 characters. Choose one between 12 and 20.')
+        if (app.id === 'opencart' && String(raw.adminUsername).length > 20) throw new Error('OpenCart accepts administrator usernames of up to 20 characters.')
         if (app.id === 'moodle' && /^(admin)$/i.test(String(raw.adminPassword))) throw new Error('Moodle rejects the password “admin”. Choose a different administrator password.')
         if (app.id === 'moodle' && String(raw.adminPassword) === String(raw.adminUsername)) throw new Error('Moodle requires the administrator password to be different from the username.')
       }
@@ -672,26 +698,6 @@ export class PreinstalledAppManager {
     throw describeAppDownloadFailure(app, lastError)
   }
 
-  private async extractArchive(archive: string, destination: string): Promise<void> {
-    if (process.platform !== 'win32') throw new Error('Pre-installed app extraction currently requires Windows.')
-    const script = [
-      '& { param($archive,$destination)', 'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
-      '$root=[IO.Path]::GetFullPath($destination+[IO.Path]::DirectorySeparatorChar);', '$zip=[IO.Compression.ZipFile]::OpenRead($archive);',
-      'try { $total=0; $count=0; foreach($entry in $zip.Entries){ $count++; if($count -gt 100000){throw "Archive contains too many files"}; if($entry.Length -gt 1073741824){throw "Archive entry exceeds 1 GB"}; if($entry.CompressedLength -gt 0 -and $entry.Length/$entry.CompressedLength -gt 1000){throw "Suspicious archive compression ratio"}; $total += $entry.Length; if($total -gt 2147483648){throw "Expanded archive exceeds 2 GB"};',
-      '$target=[IO.Path]::GetFullPath([IO.Path]::Combine($destination,$entry.FullName)); if(-not $target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){throw "Unsafe archive path"};',
-      'if([string]::IsNullOrEmpty($entry.Name)){[IO.Directory]::CreateDirectory($target)|Out-Null}else{[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))|Out-Null;',
-      '$input=$entry.Open(); try{$output=[IO.File]::Open($target,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None); try{$input.CopyTo($output)}finally{$output.Dispose()}}finally{$input.Dispose()}}}',
-      '} finally {$zip.Dispose()} }'
-    ].join(' ')
-    await new Promise<void>((resolvePromise, reject) => {
-      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script, archive, destination], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
-      let error = ''
-      child.stderr.on('data', (value) => { error += value })
-      child.once('error', reject)
-      child.once('close', (code) => code === 0 ? resolvePromise() : reject(new Error(error.trim() || 'Could not extract the app archive.')))
-    })
-  }
-
   private async findPayload(root: string, hints: string[]): Promise<string> {
     if (!hints.length) return root
     const queue: Array<{ path: string; depth: number }> = [{ path: root, depth: 0 }]
@@ -722,7 +728,7 @@ export class PreinstalledAppManager {
     const details = await stat(archive).catch(() => null)
     if (!details?.isFile()) throw new Error(`The ${app.name} archive no longer contains the expected nested package.`)
     await mkdir(staged, { recursive: true })
-    await this.extractArchive(archive, staged)
+    await extractAppArchive(archive, staged)
     const payload = await this.findPayload(staged, [])
     await cp(payload, documentRoot, { recursive: true })
     await rm(archive, { force: true })

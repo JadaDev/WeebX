@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, readdir } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { RuntimeSettings, SiteDatabaseCredential, SiteIsolationDraft, SiteIsolationProfile, SiteProfileOptions, VirtualHost } from '../shared/types'
+import { phpCertificateSetting } from './config-manager'
 import { backupAndWrite } from './safe-file'
 import { applyPathPermissionPreset } from './permissions'
 import { runMariaDbClient, sqlString } from './mariadb-password'
@@ -182,7 +183,7 @@ error_reporting=E_ALL
 expose_php=${production ? 'Off' : 'On'}
 allow_url_include=Off
 cgi.force_redirect=1
-cgi.fix_pathinfo=0
+cgi.fix_pathinfo=1
 zend.exception_ignore_args=${production ? 'On' : 'Off'}
 zend.exception_string_param_max_len=${production ? '0' : '15'}
 zend.assertions=${production ? '-1' : '1'}
@@ -191,6 +192,7 @@ opcache.validate_timestamps=1
 opcache.revalidate_freq=${production ? '60' : '0'}
 open_basedir=${profile.openBasedir ? `"${allowedRoots}"` : ''}
 disable_functions=${profile.disableDangerousFunctions ? DISABLED_FUNCTIONS.join(',') : ''}
+${await phpCertificateSetting(versionRoot)}
 user_ini.filename=${profile.allowUserIni ? '.user.ini' : ''}
 ${profile.customIni}
 ; END WEEBX SITE PROFILE

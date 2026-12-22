@@ -50,7 +50,7 @@ describe('pre-installed app catalog', () => {
     expect(privatebin?.setup).toBe('automatic')
     expect(privatebin?.account).toBe(false)
     expect(privatebin?.database).toBe(false)
-    expect(privatebin?.payloadHints).toEqual(['PrivateBin-2.1.0'])
+    expect(privatebin?.payloadHints).toEqual(['PrivateBin-2.1.1'])
     const publicCatalog = publicPreinstalledAppCatalog()
     expect(publicCatalog.find((item) => item.id === 'gitlist')?.account).toBe(false)
     expect(publicCatalog.find((item) => item.id === 'privatebin')?.account).toBe(false)
@@ -64,9 +64,9 @@ describe('pre-installed app catalog', () => {
 
   it('pins phpBB to a checksum-matched community mirror when the official CDN is blocked', () => {
     const phpbb = PREINSTALLED_APP_CATALOG.find((item) => item.id === 'phpbb')
-    expect(phpbb?.downloadUrl).toBe('https://download.phpbb.com/pub/release/3.3/3.3.19/phpBB-3.3.19.zip')
-    expect(phpbb?.downloadFallbacks).toEqual(['https://ftp.phpbb-fr.com/public/downloads/3.3/3.3.19/phpBB-3.3.19.zip'])
-    expect(phpbb?.expectedSha256).toBe('1530e5cabf7ecc9ecfaed3fa13da79f9e8a514623beafababc8800b5ce966de9')
+    expect(phpbb?.downloadUrl).toBe('https://download.phpbb.com/pub/release/3.3/3.3.20/phpBB-3.3.20.zip')
+    expect(phpbb?.downloadFallbacks).toEqual(['https://ftp.phpbb-fr.com/public/downloads/3.3/3.3.20/phpBB-3.3.20.zip'])
+    expect(phpbb?.expectedSha256).toBe('8542a2ac407051ebaa21546902baa8c6dda67736a5315eec0c2561a95dd68689')
     expect(catalogDownloadUrls(phpbb!)).toHaveLength(2)
   })
 

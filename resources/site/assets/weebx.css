@@ -5,7 +5,7 @@
   --weebx-bg: #080c17;
   --weebx-panel: #111827cc;
   --weebx-line: #25304a;
-  --weebx-muted: #8490a9;
+  --weebx-muted: #95a1ba;
   --weebx-text: #eef1ff;
   --weebx-good: #4cdda8;
   --weebx-wait: #f2bd5c;
@@ -138,7 +138,7 @@ main {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 1.3px;
-  color: #65718b;
+  color: #8b97b1;
 }
 
 .status-grid h2 {
@@ -193,7 +193,7 @@ main {
   display: block;
   font-size: 10px;
   letter-spacing: 0.8px;
-  color: #65718b;
+  color: #8b97b1;
   text-transform: uppercase;
 }
 
@@ -270,9 +270,48 @@ main {
 
 .projects a:hover { border-color: #6558e8; }
 
+.hero p code { color: #c4bbff; font: 14px Consolas, "Cascadia Mono", monospace; }
+
+.steps { margin: 28px 0; }
+.steps h2 { margin: 0 0 14px; font-size: 20px; }
+.steps ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps li { padding-top: 14px; border-top: 2px solid #3a3566; }
+.steps b { display: block; margin-bottom: 6px; font-size: 14px; }
+.steps span { color: #aeb6ca; font-size: 13px; line-height: 1.6; }
+.steps strong { color: #dcd7ff; font-weight: 600; }
+
+.links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.links a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid #3a3566;
+  border-radius: 16px;
+  background: #141a2e;
+  color: var(--weebx-text);
+}
+.links a:hover { border-color: var(--weebx-accent); background: #1a2140; }
+.links img, .links svg { flex: 0 0 44px; width: 44px; height: 44px; object-fit: contain; }
+.links b { display: block; font-size: 16px; }
+.links small { display: block; margin-top: 4px; color: #aeb6ca; font-size: 13px; line-height: 1.5; }
+a:focus-visible { outline: 2px solid var(--weebx-accent-2); outline-offset: 3px; border-radius: 10px; }
+
 footer {
   margin-top: 18px;
-  color: #65718b;
+  color: #8b97b1;
   font-size: 12px;
   line-height: 1.7;
 }
@@ -296,7 +335,9 @@ footer {
 .phpinfo-bar a { margin-left: auto; }
 
 @media (max-width: 900px) {
-  .hero, .status-grid, .detail-grid, .columns, .facts { grid-template-columns: 1fr; }
+  .hero, .detail-grid, .columns, .facts, .steps ol, .links { grid-template-columns: 1fr; }
+  .status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  main { padding-top: 32px; }
   .hero img { width: 96px; height: 96px; }
   .hero h1 { font-size: 34px; }
 }

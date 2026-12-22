@@ -125,6 +125,8 @@ export interface RuntimeSettings {
   autoRestartApache: boolean
   autoRestartMariaDb: boolean
   autoRestartDelayMs: AutoRestartDelayMs
+  /** Draw without the GPU. Applied the next time WeebX starts. */
+  compatibilityRendering: boolean
 }
 
 export type PublicRuntimeSettings = Omit<RuntimeSettings, 'mariadbPassword'> & {
@@ -484,6 +486,8 @@ export interface WeebXApi {
   revealInstalledAppConnection(id: string): Promise<PreinstalledAppConnection | null>
   readSiteLog(id: string, kind: SiteLogKind): Promise<SiteLogSnapshot>
   selectPhp(version: string): Promise<void>
+  upgradePhp(version: string): Promise<{ sites: number }>
+  removePhp(version: string): Promise<boolean>
   setPhpProfile(profile: PhpProfile): Promise<void>
   discoverPhpReleases(): Promise<PhpRelease[]>
   importPhpArchive(): Promise<PhpVersion | null>

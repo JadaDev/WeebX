@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gitListEnvFile, patchGitListFrontController, phpbbInstallYaml, phpQuote, siteUrl, yamlQuote } from './app-installers'
+import { assertOpenCartInstalled, gitListEnvFile, installerFailure, mediaWikiNodeId, openCartConfigWithPassword, openCartArguments, patchGitListFrontController, phpbbInstallYaml, phpQuote, siteUrl, yamlQuote } from './app-installers'
 import type { AppInstallContext } from './app-installers'
 import type { InternalPreinstalledApp } from './preinstalled-app-catalog'
 import type { PreinstalledAppInstallRequest, RuntimeSettings, VirtualHost } from '../shared/types'
@@ -27,6 +27,31 @@ describe('catalog installer helpers', () => {
     expect(yaml).toContain("server_name: 'phpbb.localhost'")
     expect(yaml).toContain("server_protocol: 'http://'")
     expect(yaml).not.toContain('\nname: admin\n')
+  })
+
+  it('passes OpenCart options as pairs and treats its printed errors as failures', () => {
+    expect(openCartArguments({ username: 'admin', db_port: '3306' })).toEqual(['--username', 'admin', '--db_port', '3306'])
+    expect(() => openCartArguments({ password: '--secret-value' })).toThrow('two dashes')
+    expect(() => assertOpenCartInstalled('ERROR: Following inputs were missing or invalid: email\n')).toThrow('missing or invalid: email')
+    expect(() => assertOpenCartInstalled('SUCCESS! Opencart successfully installed on your server')).not.toThrow()
+  })
+
+  it('restores the real database password in the OpenCart configuration', () => {
+    const written = "<?php\ndefine('DB_USERNAME', 'shop');\ndefine('DB_PASSWORD', 'a&amp;b&lt;c');\ndefine('DB_PORT', '3306');\n"
+    expect(openCartConfigWithPassword(written, "a&b<c$&'\\")).toBe("<?php\ndefine('DB_USERNAME', 'shop');\ndefine('DB_PASSWORD', 'a&b<c$&\\'\\\\');\ndefine('DB_PORT', '3306');\n")
+    expect(() => openCartConfigWithPassword('<?php', 'x')).toThrow('did not write')
+  })
+
+  it('creates a MediaWiki node ID in the form MediaWiki accepts', () => {
+    expect(mediaWikiNodeId()).toMatch(/^[0-9a-f][13579bdf][0-9a-f]{10}$/)
+    expect(mediaWikiNodeId(Buffer.from([2, 0, 0, 0, 0, 255]))).toBe('0300000000ff')
+  })
+
+  it('reports the end of a long installer log, where the reason is', () => {
+    expect(installerFailure(' short reason \n')).toBe('short reason')
+    const long = installerFailure(`${'checking requirements\n'.repeat(100)}Cannot access the database.`)
+    expect(long.length).toBeLessThan(710)
+    expect(long).toContain('Cannot access the database.')
   })
 
   it('patches GitList so a missing Symfony Dotenv class does not crash the front controller', () => {

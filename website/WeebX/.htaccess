@@ -7,6 +7,10 @@ DirectoryIndex index.php
     Header always set X-Content-Type-Options "nosniff"
     Header onsuccess unset X-Permitted-Cross-Domain-Policies
     Header always set X-Permitted-Cross-Domain-Policies "none"
+    # Cache control for static assets - cache for 1 day, then revalidate
+    <FilesMatch "\.(css|js|png|jpg|jpeg|gif|svg|ico|webp)$">
+        Header set Cache-Control "max-age=86400, public, must-revalidate"
+    </FilesMatch>
 </IfModule>
 
 <IfModule mod_mime.c>

@@ -19,7 +19,7 @@ const simple: Record<string, { path: string; hex: string }> = {
   wordpress: { path: path(wordpressSvg), hex: '21759B' },
   joomla: { path: path(joomlaSvg), hex: '5091CD' },
   drupal: { path: path(drupalSvg), hex: '0678BE' },
-  grav: { path: path(gravSvg), hex: '221E1F' },
+  grav: { path: path(gravSvg), hex: 'C9CCD6' },
   processwire: { path: path(processwireSvg), hex: '2480E6' },
   phpbb: { path: path(phpbbSvg), hex: '009BDF' },
   nextcloud: { path: path(nextcloudSvg), hex: '0082C9' },

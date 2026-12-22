@@ -1,0 +1,75 @@
+<svg width="1280" height="800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#0c111e"/>
+      <stop offset="100%" style="stop-color:#0e1520"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#6d5dfc"/>
+      <stop offset="100%" style="stop-color:#9b8fff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="8" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1280" height="800" fill="url(#bg)"/>
+  <!-- Window chrome -->
+  <rect x="60" y="40" width="1160" height="720" rx="12" fill="#0e121a" stroke="#1e2634" stroke-width="1"/>
+  <rect x="60" y="40" width="1160" height="44" rx="12" fill="#0c0f16"/>
+  <circle cx="85" cy="62" r="6" fill="#ff5f57"/>
+  <circle cx="103" cy="62" r="6" fill="#febc2e"/>
+  <circle cx="121" cy="62" r="6" fill="#28ca42"/>
+  <text x="640" y="68" text-anchor="middle" fill="#7a8496" font-family="system-ui" font-size="12" font-weight="500">WeebX Control Panel</text>
+  <!-- Sidebar -->
+  <rect x="60" y="84" width="72" height="676" fill="#0d1320" stroke="#1c2538" stroke-width="0 1 0 0"/>
+  <circle cx="96" cy="110" r="18" fill="#6d5dfc" filter="url(#glow)"/>
+  <rect x="76" y="160" width="40" height="4" rx="2" fill="#6d5dfc"/>
+  <rect x="86" y="195" width="20" height="3" rx="1.5" fill="#1e2634"/>
+  <rect x="86" y="215" width="20" height="3" rx="1.5" fill="#1e2634"/>
+  <rect x="86" y="235" width="20" height="3" rx="1.5" fill="#1e2634"/>
+  <rect x="86" y="255" width="20" height="3" rx="1.5" fill="#1e2634"/>
+  <!-- Main content -->
+  <rect x="150" y="100" width="1050" height="640" fill="none"/>
+  <!-- Header -->
+  <text x="170" y="135" fill="#55627a" font-family="system-ui" font-size="10" font-weight="700" letter-spacing="1.5">LOCAL WEB HOSTING STACK MANAGER</text>
+  <text x="170" y="165" fill="#fff" font-family="system-ui" font-size="28" font-weight="800" letter-spacing="-1">Dashboard</text>
+  <rect x="1100" y="120" width="80" height="28" rx="6" fill="#1e2a3e" stroke="#28344a"/>
+  <text x="1140" y="140" text-anchor="middle" fill="#7b879e" font-family="system-ui" font-size="10">● Standard</text>
+  <!-- Hero card -->
+  <rect x="170" y="190" width="700" height="160" rx="11" fill="#171a30" stroke="#302b5c"/>
+  <text x="190" y="220" fill="#a397ff" font-family="system-ui" font-size="10" font-weight="700" letter-spacing="1.2">HOSTING CONTROL PLANE</text>
+  <text x="190" y="260" fill="#fff" font-family="system-ui" font-size="24" font-weight="700" letter-spacing="-0.5">Local Web Hosting</text>
+  <text x="190" y="290" fill="#a89cff" font-family="system-ui" font-size="24" font-weight="700" letter-spacing="-0.5">Stack Manager.</text>
+  <rect x="190" y="310" width="100" height="32" rx="5" fill="#7264ef"/>
+  <text x="240" y="332" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="11" font-weight="600">Start all</text>
+  <rect x="300" y="310" width="90" height="32" rx="5" fill="#3a4460" stroke="#3a4460"/>
+  <text x="345" y="332" text-anchor="middle" fill="#aab4c7" font-family="system-ui" font-size="11" font-weight="600">Stop all</text>
+  <!-- Orb -->
+  <circle cx="780" cy="270" r="50" fill="url(#accent)" filter="url(#glow)"/>
+  <text x="780" y="260" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="32" font-weight="700">2</text>
+  <text x="780" y="290" text-anchor="middle" fill="#ece9ff" font-family="system-ui" font-size="10" font-weight="700" letter-spacing="1.2">RUNNING</text>
+  <text x="780" y="308" text-anchor="middle" fill="#d7d1ff" font-family="Consolas,monospace" font-size="10" font-weight="600">2/2</text>
+  <!-- Services grid -->
+  <rect x="170" y="370" width="340" height="100" rx="9" fill="#111827" stroke="#253047"/>
+  <text x="190" y="395" fill="#6d7890" font-family="system-ui" font-size="10" font-weight="700" letter-spacing="1.2">APACHE HTTP SERVER</text>
+  <text x="190" y="425" fill="#22c55e" font-family="system-ui" font-size="14" font-weight="700">Running</text>
+  <text x="190" y="450" fill="#667289" font-family="system-ui" font-size="10">2.4.72 · :80 · PID 4380</text>
+  <rect x="530" y="370" width="340" height="100" rx="9" fill="#111827" stroke="#253047"/>
+  <text x="550" y="395" fill="#6d7890" font-family="system-ui" font-size="10" font-weight="700" letter-spacing="1.2">MARIADB SERVER</text>
+  <text x="550" y="425" fill="#22c55e" font-family="system-ui" font-size="14" font-weight="700">Running</text>
+  <text x="550" y="450" fill="#667289" font-family="system-ui" font-size="10">12.3.4 · :3306 · PID 5312</text>
+  <!-- PHP Version card -->
+  <rect x="170" y="490" width="700" height="120" rx="9" fill="#121a2a" stroke="#263149"/>
+  <text x="190" y="520" fill="#70659d" font-family="system-ui" font-size="10" font-weight="800" letter-spacing="1.5">PHP RUNTIME</text>
+  <text x="190" y="550" fill="#fff" font-family="system-ui" font-size="22" font-weight="700">PHP 8.5.14</text>
+  <text x="190" y="575" fill="#758198" font-family="system-ui" font-size="11">Installed · official Windows x64 NTS</text>
+  <rect x="720" y="515" width="130" height="36" rx="7" fill="#6d5dfc"/>
+  <text x="785" y="541" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="12" font-weight="600">Active Version</text>
+  <!-- Placeholder notice -->
+  <rect x="440" y="650" width="400" height="60" rx="8" fill="#6d5dfc22" stroke="#6d5dfc44"/>
+  <text x="640" y="685" text-anchor="middle" fill="#9b8fff" font-family="system-ui" font-size="13" font-weight="600">📸 Replace with real dashboard screenshot</text>
+</svg>

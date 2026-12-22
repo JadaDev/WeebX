@@ -1,7 +1,23 @@
+import { readFile } from 'node:fs/promises'
+import { createServer, type AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
-import { assertMariaDbPassword, clientArgs, isIgnorableMariaDbUserError, mariaDbPasswordError, passwordCandidates, phpSingleQuoted, rootPasswordSql, sqlString } from './mariadb-password'
+import { assertMariaDbPassword, clientArgs, freeLoopbackPort, isIgnorableMariaDbUserError, mariaDbPasswordError, passwordCandidates, phpSingleQuoted, rootPasswordSql, sqlString } from './mariadb-password'
 
 describe('MariaDB password helpers', () => {
+  it('recovers on a free private port so another MySQL on the configured port is never touched', async () => {
+    const occupied = createServer()
+    await new Promise<void>((done) => occupied.listen({ host: '127.0.0.1', port: 0 }, done))
+    try {
+      const port = await freeLoopbackPort()
+      expect(port).toBeGreaterThan(0)
+      expect(port).not.toBe((occupied.address() as AddressInfo).port)
+    } finally { occupied.close() }
+    const source = await readFile(new URL('./mariadb-password.ts', import.meta.url), 'utf8')
+    const recovery = source.slice(source.indexOf('export async function recoverMariaDbPassword'))
+    expect(recovery).not.toContain('--port=${settings.mariadbPort}')
+    expect(recovery).toContain('--port=${recovery.mariadbPort}')
+  })
+
   it('escapes SQL and PHP string literals', () => {
     expect(sqlString("a'b\\c")).toBe("a\\'b\\\\c")
     expect(phpSingleQuoted("O'Reilly")).toBe("O\\'Reilly")

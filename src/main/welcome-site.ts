@@ -1,6 +1,7 @@
 import { access, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { RuntimeSettings } from '../shared/types'
+import { WEEBX_REPOSITORY, WEEBX_WEBSITE } from '../shared/version'
 import { copyFileBestEffort, ensureDirectory, isBusyFileError, writeTextFile } from './safe-file'
 
 async function exists(path: string): Promise<boolean> {
@@ -75,9 +76,14 @@ async function writeManagedFile(file: string, content: string, managed: (current
 }
 
 async function copyManagedText(source: string | null, destination: string, managed: (current: string) => boolean, fallback: string): Promise<void> {
-  const content = source && await exists(source) ? await readFile(source, 'utf8') : fallback
+  const available = Boolean(source && await exists(source))
+  // The built-in fallback only fills a gap; it never replaces a page that is already there.
+  if (!available && await exists(destination) && managed(await readFile(destination, 'utf8')) && (await readFile(destination, 'utf8')).includes('WEEBX_')) return
+  const content = available ? await readFile(source!, 'utf8') : fallback
   await writeManagedFile(destination, content, managed)
 }
+
+const WELCOME_ENTRIES = new Set(['phpinfo.php', 'assets', 'phpmyadmin'])
 
 export async function mainSiteHasForeignApplication(htdocs: string): Promise<boolean> {
   const index = join(htdocs, 'index.php')
@@ -85,7 +91,12 @@ export async function mainSiteHasForeignApplication(htdocs: string): Promise<boo
     const content = await readFile(index, 'utf8').catch(() => '')
     if (content && !isWeebxHomePage(content)) return true
   }
-  return exists(join(htdocs, 'public', 'index.php'))
+  if (await exists(join(htdocs, 'public', 'index.php'))) return true
+  if (await exists(index)) return false
+  // No index.php: a static site, or files the owner is still uploading. Adding
+  // the welcome page would take priority over their index.html.
+  const entries = await readdir(htdocs).catch(() => [] as string[])
+  return entries.some((name) => !WELCOME_ENTRIES.has(name.toLowerCase()))
 }
 
 export async function ensureWelcomeSite(htdocs: string, settings: Pick<RuntimeSettings, 'apachePort' | 'apacheSslPort' | 'mariadbPort' | 'mariadbPassword' | 'activePhpVersion' | 'phpProfile' | 'setupComplete'>): Promise<void> {
@@ -166,9 +177,10 @@ declare(strict_types=1);
 // WEEBX_HOME_PAGE
 $version = PHP_VERSION;
 ?><!doctype html><html><head><meta charset="utf-8"><title>WeebX</title></head>
-<body><img src="assets/weebx-logo.png" alt="WeebX"><h1>WeebX is running</h1>
+<body><img src="assets/weebx-logo.png" alt="WeebX" width="160"><h1>WeebX is running</h1>
 <p>Apache + PHP <?= htmlspecialchars($version) ?></p>
-<p>Production defaults are active. Replace this page with your website.</p></body></html>
+<p>Production defaults are active. Replace this page with your website.</p>
+<p><a href="${WEEBX_WEBSITE}" rel="noopener noreferrer">Official website</a> · <a href="${WEEBX_REPOSITORY}" rel="noopener noreferrer">Open source on GitHub</a></p></body></html>
 `
 }
 

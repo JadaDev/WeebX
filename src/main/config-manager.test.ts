@@ -3,8 +3,9 @@ import { execFile } from 'node:child_process'
 import { access, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { apacheSecurityBlock, ConfigManager, upsertIni } from './config-manager'
+import { apacheSecurityBlock, ConfigManager, repairMariaDbSections, upsertIni } from './config-manager'
 import type { RuntimeSettings } from '../shared/types'
+import { DEFAULT_PHP_VERSION } from '../shared/version'
 
 const settings: RuntimeSettings = {
   runtimeRoot: 'C:\\WeebX Runtime',
@@ -22,7 +23,7 @@ const settings: RuntimeSettings = {
   startWithWindows: false,
   autoRestartApache: false,
   autoRestartMariaDb: false,
-  autoRestartDelayMs: 10000
+  autoRestartDelayMs: 10000, compatibilityRendering: false
 }
 
 const manager = new ConfigManager(async () => settings)
@@ -85,7 +86,7 @@ describe('ConfigManager templates', () => {
     const executable = resolve('resources/runtime/apache/bin/httpd.exe')
     try { await access(executable) } catch { return }
     const runtimeRoot = resolve('resources/runtime')
-    const live = { ...settings, runtimeRoot, htdocsRoot: join(runtimeRoot, 'htdocs'), activePhpVersion: '8.5.12', apachePort: 18080, apacheSslPort: 18443 }
+    const live = { ...settings, runtimeRoot, htdocsRoot: join(runtimeRoot, 'htdocs'), activePhpVersion: DEFAULT_PHP_VERSION, apachePort: 18080, apacheSslPort: 18443 }
     const config = manager.apacheTemplate(live).replace('Include conf/extra/httpd-vhosts.conf', '# vhosts omitted during syntax test')
     const folder = await mkdtemp(join(tmpdir(), 'weebx-apache-security-'))
     const file = join(folder, 'httpd.conf')
@@ -98,5 +99,13 @@ describe('ConfigManager templates', () => {
     })
     expect(result.code, result.output).toBe(0)
     expect(result.output).toMatch(/Syntax OK/i)
+  })
+
+  it('keeps section headers on their own line when a port changes and repairs files joined by older versions', () => {
+    const next = upsertIni('[client]\r\nport=3306\r\n\r\n[mysqld]\r\nport=3306\r\nbasedir=x\r\n', 'port', '3310')
+    expect(next).toBe('[client]\r\nport=3310\r\n\r\n[mysqld]\r\nport=3310\r\nbasedir=x\r\n')
+    expect(upsertIni(next, 'port', '3310')).toBe(next)
+    expect(repairMariaDbSections('[client]\rport=3310\r\n[mysqld]\rport=3310\r\nbasedir=x\r\n')).toBe('[client]\r\nport=3310\r\n[mysqld]\r\nport=3310\r\nbasedir=x\r\n')
+    expect(repairMariaDbSections(next)).toBe(next)
   })
 })

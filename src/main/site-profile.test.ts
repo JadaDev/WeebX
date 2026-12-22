@@ -9,7 +9,7 @@ const settings = (root: string): RuntimeSettings => ({
   runtimeRoot: root, htdocsRoot: join(root, 'htdocs'), apachePort: 80, apacheSslPort: 443, mariadbPort: 3306,
   mariadbPassword: 'Root!Password123', activePhpVersion: '8.5.12', phpProfile: 'development', setupComplete: true,
   startOnLaunch: false, minimizeToTray: true, checkPortsBeforeStart: true, startWithWindows: false,
-  autoRestartApache: false, autoRestartMariaDb: false, autoRestartDelayMs: 10000
+  autoRestartApache: false, autoRestartMariaDb: false, autoRestartDelayMs: 10000, compatibilityRendering: false
 })
 
 const profileDraft = (password = 'Site!Password123'): SiteIsolationDraft => ({
@@ -59,11 +59,19 @@ describe('isolated site profiles', () => {
     expect(ini).toContain('user_ini.filename=')
     expect(ini).toContain('display_errors=Off')
     expect(ini).toContain('cgi.force_redirect=1')
-    expect(ini).toContain('cgi.fix_pathinfo=0')
+    // Apache's Action handler passes php-cgi.exe as SCRIPT_FILENAME; PHP must resolve the real script (Drupal and Symfony rely on it).
+    expect(ini).toContain('cgi.fix_pathinfo=1')
     expect(ini).toContain('session.use_trans_sid=0')
     expect(ini).toContain('zend.exception_ignore_args=On')
     expect(ini).toContain('opcache.enable=1')
     expect(ini.match(/^extension=curl$/gm)).toHaveLength(1)
+    expect(ini).not.toContain('curl.cainfo=')
+
+    const bundle = join(test.root, 'php', '8.5.12', 'extras', 'ssl')
+    await mkdir(bundle, { recursive: true })
+    await writeFile(join(bundle, 'cacert.pem'), '')
+    await writeSitePhpIni(test.settings, site, false)
+    expect(await readFile(paths.phpIni, 'utf8')).toMatch(/^curl\.cainfo=".*\/php\/8\.5\.12\/extras\/ssl\/cacert\.pem"\r?$/m)
   })
 
   it('scopes database grants to one database and never grants global privileges', async () => {

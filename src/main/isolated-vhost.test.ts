@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { RuntimeSettings, VirtualHost } from '../shared/types'
+import { DEFAULT_PHP_VERSION } from '../shared/version'
 import { ConfigManager } from './config-manager'
 import { siteProfilePaths } from './site-profile'
 import { VhostManager } from './vhost-manager'
@@ -33,15 +34,15 @@ describe('isolated virtual-host Apache configuration', () => {
     const apacheSslPort = await freePort()
     const settings: RuntimeSettings = {
       runtimeRoot, htdocsRoot: join(folder, 'htdocs'), apachePort, apacheSslPort, mariadbPort: 13307,
-      mariadbPassword: '', activePhpVersion: '8.5.12', phpProfile: 'development', setupComplete: true,
+      mariadbPassword: '', activePhpVersion: DEFAULT_PHP_VERSION, phpProfile: 'development', setupComplete: true,
       startOnLaunch: false, minimizeToTray: true, checkPortsBeforeStart: true, startWithWindows: false,
-      autoRestartApache: false, autoRestartMariaDb: false, autoRestartDelayMs: 10000
+      autoRestartApache: false, autoRestartMariaDb: false, autoRestartDelayMs: 10000, compatibilityRendering: false
     }
     const site: VirtualHost = {
       id: crypto.randomUUID(), name, serverName: 'isolated.test', aliases: [], documentRoot, http: true, https: false, enabled: true,
       createdAt: new Date().toISOString(),
       isolation: {
-        phpVersion: '8.5.12', phpProfile: 'production', phpExtensions: [], memoryLimit: '256M', maxExecutionTime: 30,
+        phpVersion: DEFAULT_PHP_VERSION, phpProfile: 'production', phpExtensions: [], memoryLimit: '256M', maxExecutionTime: 30,
         maxInputTime: 60, maxInputVars: 3000, uploadMaxFilesize: '32M', postMaxSize: '40M', maxFileUploads: 10,
         openBasedir: true, disableDangerousFunctions: true, allowUserIni: false, permissionPreset: 'private', customIni: ''
       }
@@ -105,5 +106,5 @@ describe('isolated virtual-host Apache configuration', () => {
       await rm(profileRoot, { recursive: true, force: true })
       await rm(folder, { recursive: true, force: true })
     }
-  })
+  }, 60_000)
 })

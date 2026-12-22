@@ -10,6 +10,8 @@ import { mariadbFailureOutput, mariadbProgressDetail } from './mariadb-output'
 import { copySpeed, databaseRemainingSeconds, estimateRemainingSeconds, smoothRemainingSeconds } from './preparation-progress'
 import { prepareRuntimeDirectories, retryFileOperation, type FileRetryEvent } from './runtime-copy'
 import { applyPrivateTreePermissions } from './permissions'
+import { isPhpMyAdminInstall } from './stack-components'
+import { readBundledRuntime } from './bundled-runtime'
 
 function missingFile(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'ENOENT')
@@ -37,9 +39,33 @@ function isAbort(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'name' in error && (error as { name?: string }).name === 'AbortError')
 }
 
-interface BundleManifest { version: string; phpVersions: string[] }
 interface RuntimeFile { source: string; destination: string; size: number; group: string; relativePath: string }
 interface SeedOptions { signal?: AbortSignal; onProgress?: (progress: PreparationProgress) => void }
+
+export type SeedGroup = 'apache' | 'mariadb' | 'website' | 'phpmyadmin' | 'php'
+
+export interface SeedResult {
+  /** True when files were copied from the bundle. */
+  seeded: boolean
+  /** True for a first installation, false when an existing runtime was updated or repaired. */
+  fresh: boolean
+  /** Components that were newly installed and still carry upstream default configuration. */
+  installed: SeedGroup[]
+}
+
+/**
+ * Components to copy when a newer WeebX opens an existing runtime. Installed
+ * servers are skipped: filling only their missing files would mix two releases
+ * in one folder. They are updated as a whole from PHP versions instead.
+ */
+export function upgradeGroups(present: { apache: boolean; mariadb: boolean; phpmyadmin: boolean }): SeedGroup[] {
+  return [
+    ...(present.apache ? [] : ['apache' as const]),
+    ...(present.mariadb ? [] : ['mariadb' as const]),
+    ...(present.phpmyadmin ? [] : ['phpmyadmin' as const]),
+    'php'
+  ]
+}
 
 export function runtimeCriticalFiles(runtimeRoot: string, phpVersions: string[]): string[] {
   return [
@@ -52,10 +78,15 @@ export function runtimeCriticalFiles(runtimeRoot: string, phpVersions: string[])
   ]
 }
 
+export function bundledRuntimeRoots(): string[] {
+  return [join(process.resourcesPath, 'runtime'), join(app.getAppPath(), 'resources', 'runtime')]
+}
+
 export class RuntimeSeeder {
   constructor(private readonly store: JsonStore, private readonly logs: LogBuffer) {}
 
-  async seed(options: SeedOptions = {}): Promise<boolean> {
+  async seed(options: SeedOptions = {}): Promise<SeedResult> {
+    const untouched: SeedResult = { seeded: false, fresh: false, installed: [] }
     const { signal, onProgress = () => undefined } = options
     const startedAt = Date.now()
     const baseProgress = (partial: Partial<PreparationProgress>): PreparationProgress => ({
@@ -74,13 +105,9 @@ export class RuntimeSeeder {
     }
     onProgress(baseProgress({ percent: 1, message: 'Inspecting the offline runtime', detail: 'Checking bundle and runtime access...' }))
     checkAborted(signal)
-    const packagedSource = join(process.resourcesPath, 'runtime')
-    const developmentSource = join(app.getAppPath(), 'resources', 'runtime')
-    const source = await exists(join(packagedSource, 'bundle-manifest.json'), signal) ? packagedSource : developmentSource
-    const manifestFile = join(source, 'bundle-manifest.json')
-    if (!(await exists(manifestFile, signal))) return false
-    const manifestText = (await retryFileOperation(() => readFile(manifestFile, 'utf8'), { signal })).replace(/^\uFEFF/, '')
-    const manifest = JSON.parse(manifestText) as BundleManifest
+    const bundle = await readBundledRuntime(bundledRuntimeRoots())
+    if (!bundle) return untouched
+    const { root: source, manifest } = bundle
     const settings = await this.store.getSettings()
     const target = runtimePaths(settings)
     const marker = join(target.root, '.weebx-bundle-version')
@@ -101,8 +128,12 @@ export class RuntimeSeeder {
       if (!missingFile(error)) throw error
     }
     checkAborted(signal)
-    if (current === manifest.version) {
-      const criticalFiles = runtimeCriticalFiles(target.root, manifest.phpVersions)
+    const repairing = current === manifest.version
+    if (repairing) {
+      // A PHP folder that is gone entirely was removed by the operator.
+      const keptPhp: string[] = []
+      for (const version of manifest.phpVersions) if (await exists(join(target.php, version), signal)) keptPhp.push(version)
+      const criticalFiles = runtimeCriticalFiles(target.root, keptPhp)
       const missingCritical: string[] = []
       for (const file of criticalFiles) if (!(await exists(file, signal))) missingCritical.push(relative(target.root, file))
       if (missingCritical.length) {
@@ -126,7 +157,7 @@ export class RuntimeSeeder {
           }
         }
         onProgress(baseProgress({ percent: 88, message: 'Runtime files are already installed', detail: `Bundle ${manifest.version} is ready.` }))
-        return false
+        return untouched
       }
     }
 
@@ -147,12 +178,26 @@ export class RuntimeSeeder {
       signal,
       onRetry: retryStatus('Creating writable service folders', { percent: 2 })
     })
+    const present = {
+      apache: await exists(target.apacheExe, signal),
+      mariadb: await exists(target.mariadbExe, signal),
+      phpmyadmin: await isPhpMyAdminInstall(target.phpMyAdmin)
+    }
+    const upgrading = Boolean(current) && !repairing
+    const selected = new Set<SeedGroup>(upgrading ? upgradeGroups(present) : ['apache', 'mariadb', 'website', 'phpmyadmin', 'php'])
+    const phpVersions: string[] = []
+    for (const version of manifest.phpVersions) {
+      if (!repairing || await exists(join(target.php, version), signal)) phpVersions.push(version)
+    }
     const groups = [
-      { name: 'Apache', source: join(source, 'apache'), destination: target.apache },
-      { name: 'MariaDB', source: join(source, 'mariadb'), destination: target.mariadb },
-      { name: 'Website and phpMyAdmin', source: join(source, 'htdocs'), destination: target.htdocs },
-      ...manifest.phpVersions.map((version) => ({ name: `PHP ${version}`, source: join(source, 'php', version), destination: join(target.php, version) }))
-    ]
+      { id: 'apache' as SeedGroup, name: 'Apache', source: join(source, 'apache'), destination: target.apache },
+      { id: 'mariadb' as SeedGroup, name: 'MariaDB', source: join(source, 'mariadb'), destination: target.mariadb },
+      { id: 'phpmyadmin' as SeedGroup, name: 'phpMyAdmin', source: join(source, 'htdocs', 'phpmyadmin'), destination: target.phpMyAdmin },
+      // The welcome page is only placed on a first installation. Later launches
+      // refresh it through ensureWelcomeSite, which respects the owner's site.
+      ...(current ? [] : [{ id: 'website' as SeedGroup, name: 'Website', source: join(source, 'htdocs', 'main-site'), destination: target.mainSite }]),
+      ...phpVersions.map((version) => ({ id: 'php' as SeedGroup, name: `PHP ${version}`, source: join(source, 'php', version), destination: join(target.php, version) }))
+    ].filter((group) => selected.has(group.id))
     const files: RuntimeFile[] = []
     for (const group of groups) {
       checkAborted(signal)
@@ -256,7 +301,11 @@ export class RuntimeSeeder {
       phase: 'database', percent: 95, message: 'Runtime installed', detail: 'MariaDB and all bundled server files are ready.',
       completedFiles, totalFiles: files.length, completedBytes, totalBytes, etaSeconds: 2
     }))
-    return true
+    return {
+      seeded: true,
+      fresh: !current,
+      installed: (['apache', 'mariadb', 'phpmyadmin'] as const).filter((id) => !present[id])
+    }
   }
 
   private async collectFiles(sourceRoot: string, destinationRoot: string, group: string, result: RuntimeFile[], signal?: AbortSignal): Promise<void> {

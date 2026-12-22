@@ -45,6 +45,12 @@ async function exists(path: string): Promise<boolean> {
   try { await access(path); return true } catch { return false }
 }
 
+/** Installers print their whole log; the reason for a failure is at the end. */
+export function installerFailure(output: string): string {
+  const text = output.trim()
+  return text.length <= 700 ? text : `…${text.slice(-700)}`
+}
+
 export async function runPhpCli(
   phpExe: string,
   phpIni: string,
@@ -52,7 +58,9 @@ export async function runPhpCli(
   options: { cwd: string; timeout: number; env?: NodeJS.ProcessEnv }
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(phpExe, ['-c', phpIni, ...args], {
+    // open_basedir turns off PHP's path cache, which makes large installers many times slower.
+    // Only this one run of the checksum-verified package skips it; the website itself stays restricted.
+    const child = spawn(phpExe, ['-c', phpIni, '-d', 'open_basedir=', ...args], {
       cwd: options.cwd,
       windowsHide: true,
       env: { ...process.env, ...(options.env ?? {}) },
@@ -66,7 +74,7 @@ export async function runPhpCli(
     child.once('close', (code) => {
       clearTimeout(timer)
       if (code === 0) resolve(output)
-      else reject(new Error(output.trim() || `Installer exited with code ${code}.`))
+      else reject(new Error(installerFailure(output) || `Installer exited with code ${code}.`))
     })
   })
 }
@@ -85,7 +93,7 @@ async function requireFile(path: string, label: string): Promise<void> {
 const execFileAsync = promisify(execFile)
 
 export const AUTOMATIC_INSTALLER_IDS = [
-  'wordpress', 'joomla', 'drupal', 'grav', 'mediawiki', 'nextcloud', 'moodle', 'opencart', 'prestashop', 'freshrss', 'phpbb', 'gitlist', 'privatebin'
+  'wordpress', 'joomla', 'drupal', 'grav', 'mediawiki', 'moodle', 'opencart', 'prestashop', 'freshrss', 'phpbb', 'gitlist', 'privatebin'
 ] as const
 
 export async function configureCatalogApp(ctx: AppInstallContext): Promise<'installed' | 'needs-setup'> {
@@ -96,7 +104,6 @@ export async function configureCatalogApp(ctx: AppInstallContext): Promise<'inst
     case 'drupal': await configureDrupal(ctx); break
     case 'grav': await configureGrav(ctx); break
     case 'mediawiki': await configureMediaWiki(ctx); break
-    case 'nextcloud': await configureNextcloud(ctx); break
     case 'moodle': await configureMoodle(ctx); break
     case 'opencart': await configureOpenCart(ctx); break
     case 'prestashop': await configurePrestaShop(ctx); break
@@ -283,10 +290,17 @@ async function configureGrav(ctx: AppInstallContext): Promise<void> {
   ], { cwd: ctx.documentRoot, timeout: 90000 })
 }
 
+/** Random RFC 4122 node ID with the multicast bit set, the same fallback MediaWiki uses. */
+export function mediaWikiNodeId(bytes = randomBytes(6)): string {
+  const id = Buffer.from(bytes)
+  id[0] |= 1
+  return id.toString('hex')
+}
+
 async function configureMediaWiki(ctx: AppInstallContext): Promise<void> {
   const runner = join(ctx.documentRoot, 'maintenance', 'run.php')
   const legacy = join(ctx.documentRoot, 'maintenance', 'install.php')
-  const { host } = databaseEndpoint(ctx.settings)
+  const { host, port } = databaseEndpoint(ctx.settings)
   const args = await exists(runner)
     ? [runner, 'install']
     : (await exists(legacy) ? [legacy] : null)
@@ -298,7 +312,7 @@ async function configureMediaWiki(ctx: AppInstallContext): Promise<void> {
       ...args,
       `--server=${ctx.siteUrl}`,
       '--scriptpath=',
-      `--dbserver=${host}`,
+      `--dbserver=${host}:${port}`,
       `--dbname=${ctx.request.databaseName}`,
       `--dbuser=${ctx.request.databaseUsername}`,
       `--dbpassfile=${dbPassFile}`,
@@ -312,27 +326,8 @@ async function configureMediaWiki(ctx: AppInstallContext): Promise<void> {
     await rm(passFile, { force: true })
     await rm(dbPassFile, { force: true })
   }
-}
-
-async function configureNextcloud(ctx: AppInstallContext): Promise<void> {
-  const occ = join(ctx.documentRoot, 'occ')
-  await requireFile(occ, 'Nextcloud occ installer')
-  const dataDir = join(ctx.profile.root, 'nextcloud-data')
-  await mkdir(dataDir, { recursive: true })
-  const { host, port } = databaseEndpoint(ctx.settings)
-  await runPhpCli(ctx.phpExe, ctx.phpIni, [
-    occ, 'maintenance:install', '--no-interaction',
-    '--database=mysql',
-    `--database-name=${ctx.request.databaseName}`,
-    `--database-host=${host}`,
-    `--database-port=${port}`,
-    `--database-user=${ctx.request.databaseUsername}`,
-    `--database-pass=${ctx.databasePassword}`,
-    `--admin-user=${ctx.request.adminUsername}`,
-    `--admin-pass=${ctx.request.adminPassword}`,
-    `--admin-email=${ctx.request.adminEmail}`,
-    `--data-dir=${dataDir}`
-  ], { cwd: ctx.documentRoot, timeout: 180000 })
+  // MediaWiki otherwise runs getmac to create this ID, which isolated sites do not allow. The 0 is getmyuid() on Windows.
+  await writeFile(join(ctx.profile.temp, 'mw-GlobalIdGenerator0-UID-nodeid'), mediaWikiNodeId(), 'utf8')
 }
 
 async function configureMoodle(ctx: AppInstallContext): Promise<void> {
@@ -360,7 +355,29 @@ async function configureMoodle(ctx: AppInstallContext): Promise<void> {
     `--adminpass=${ctx.request.adminPassword}`,
     `--adminemail=${ctx.request.adminEmail}`,
     '--lang=en'
-  ], { cwd: ctx.documentRoot, timeout: 600000 })
+  ], { cwd: ctx.documentRoot, timeout: 1200000 })
+}
+
+/** OpenCart's CLI reads `--name value` pairs and ignores the `--name=value` form. */
+export function openCartArguments(options: Record<string, string>): string[] {
+  return Object.entries(options).flatMap(([name, value]) => {
+    if (value.startsWith('--')) throw new Error('OpenCart cannot use a value that starts with two dashes. Choose a different one.')
+    return [`--${name}`, value]
+  })
+}
+
+/** OpenCart's CLI exits with code 0 even when it refuses to install. */
+export function assertOpenCartInstalled(output: string): void {
+  const failure = output.match(/^\s*error:\s*(.+)$/im)
+  if (failure) throw new Error(`OpenCart was not installed: ${failure[1].trim()}`)
+}
+
+/** OpenCart's CLI saves the HTML-escaped password (`&` becomes `&amp;`) and then cannot reach its database. */
+export function openCartConfigWithPassword(config: string, password: string): string {
+  const literal = password.replace(/[\\']/g, '\\$&')
+  const next = config.replace(/^define\('DB_PASSWORD',.*\);[ \t]*$/m, () => `define('DB_PASSWORD', '${literal}');`)
+  if (!next.includes(`define('DB_PASSWORD', '${literal}');`)) throw new Error('OpenCart did not write its database settings.')
+  return next
 }
 
 async function configureOpenCart(ctx: AppInstallContext): Promise<void> {
@@ -373,20 +390,27 @@ async function configureOpenCart(ctx: AppInstallContext): Promise<void> {
   }
   const { host, port } = databaseEndpoint(ctx.settings)
   const httpServer = ctx.siteUrl.endsWith('/') ? ctx.siteUrl : `${ctx.siteUrl}/`
-  await runPhpCli(ctx.phpExe, ctx.phpIni, [
+  const output = await runPhpCli(ctx.phpExe, ctx.phpIni, [
     installer, 'install',
-    `--username=${ctx.request.adminUsername}`,
-    `--email=${ctx.request.adminEmail}`,
-    `--password=${ctx.request.adminPassword}`,
-    `--http_server=${httpServer}`,
-    '--db_driver=mysqli',
-    `--db_hostname=${host}`,
-    `--db_username=${ctx.request.databaseUsername}`,
-    `--db_password=${ctx.databasePassword}`,
-    `--db_database=${ctx.request.databaseName}`,
-    `--db_port=${port}`,
-    '--db_prefix=oc_'
+    ...openCartArguments({
+      username: String(ctx.request.adminUsername),
+      email: String(ctx.request.adminEmail),
+      password: String(ctx.request.adminPassword),
+      http_server: httpServer,
+      db_driver: 'mysqli',
+      db_hostname: host,
+      db_username: String(ctx.request.databaseUsername),
+      db_password: ctx.databasePassword ?? '',
+      db_database: String(ctx.request.databaseName),
+      db_port: String(port),
+      db_prefix: 'oc_'
+    })
   ], { cwd: ctx.documentRoot, timeout: 180000 })
+  assertOpenCartInstalled(output)
+  for (const relativePath of ['config.php', 'admin/config.php']) {
+    const file = join(ctx.documentRoot, relativePath)
+    await writeFile(file, openCartConfigWithPassword(await readFile(file, 'utf8'), ctx.databasePassword ?? ''), 'utf8')
+  }
 }
 
 async function configurePrestaShop(ctx: AppInstallContext): Promise<void> {

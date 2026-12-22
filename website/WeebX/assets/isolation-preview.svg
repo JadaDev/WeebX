@@ -1,0 +1,121 @@
+<svg width="1280" height="800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#0c111e"/>
+      <stop offset="100%" style="stop-color:#0e1520"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#6d5dfc"/>
+      <stop offset="100%" style="stop-color:#9b8fff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="8" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1280" height="800" fill="url(#bg)"/>
+  <!-- Window chrome -->
+  <rect x="60" y="40" width="1160" height="720" rx="12" fill="#0e121a" stroke="#1e2634" stroke-width="1"/>
+  <rect x="60" y="40" width="1160" height="44" rx="12" fill="#0c0f16"/>
+  <circle cx="85" cy="62" r="6" fill="#ff5f57"/>
+  <circle cx="103" cy="62" r="6" fill="#febc2e"/>
+  <circle cx="121" cy="62" r="6" fill="#28ca42"/>
+  <text x="640" y="68" text-anchor="middle" fill="#7a8496" font-family="system-ui" font-size="12" font-weight="500">WeebX · Isolated Site Profile</text>
+  <!-- Header -->
+  <rect x="60" y="84" width="1160" height="80" fill="#111b2e" stroke="#21304a" stroke-width="0 0 1 0"/>
+  <text x="90" y="115" fill="#788db3" font-family="Space Grotesk,monospace" font-size="10" font-weight="700" letter-spacing="1.5">ISOLATION · PORTAL.EXAMPLE.COM</text>
+  <text x="90" y="140" fill="#fff" font-family="system-ui" font-size="22" font-weight="700">Isolated profile enabled</text>
+  <text x="90" y="160" fill="#8092b1" font-family="system-ui" font-size="14">Dedicated PHP settings and runtime storage.</text>
+  <rect x="1050" y="110" width="140" height="40" rx="20" fill="#102b2a" stroke="#2b6b5b"/>
+  <text x="1120" y="138" text-anchor="middle" fill="#63f0c4" font-family="system-ui" font-size="13" font-weight="800">Enabled</text>
+  <!-- Summary cards -->
+  <g font-family="Space Grotesk,monospace">
+    <rect x="90" y="190" width="340" height="100" rx="12" fill="#0c1526" stroke="#263753"/>
+    <text x="110" y="220" fill="#788db3" font-size="10" font-weight="700" letter-spacing="1.5">PHP</text>
+    <text x="110" y="250" fill="#fff" font-size="18" font-weight="600">8.5.14 · Live / Production</text>
+    <rect x="450" y="190" width="500" height="100" rx="12" fill="#0c1526" stroke="#263753"/>
+    <text x="470" y="220" fill="#788db3" font-size="10" font-weight="700" letter-spacing="1.5">PROFILE STORAGE</text>
+    <text x="470" y="250" fill="#fff" font-size="18" font-weight="600">C:\WeebX\site-profiles\portal</text>
+    <rect x="970" y="190" width="230" height="100" rx="12" fill="#0c1526" stroke="#263753"/>
+    <text x="990" y="220" fill="#788db3" font-size="10" font-weight="700" letter-spacing="1.5">DATABASE IDENTITY</text>
+    <text x="990" y="250" fill="#fff" font-size="18" font-weight="600">portal_app</text>
+  </g>
+  <!-- Tabs -->
+  <rect x="90" y="320" width="1100" height="48" fill="none"/>
+  <text x="90" y="352" fill="#bdb4ff" font-family="system-ui" font-size="13" font-weight="700">PHP runtime</text>
+  <text x="220" y="352" fill="#8294b4" font-family="system-ui" font-size="13" font-weight="500">Limits &amp; uploads</text>
+  <text x="380" y="352" fill="#8294b4" font-family="system-ui" font-size="13" font-weight="500">Database</text>
+  <text x="480" y="352" fill="#8294b4" font-family="system-ui" font-size="13" font-weight="500">Security</text>
+  <text x="580" y="352" fill="#8294b4" font-family="system-ui" font-size="13" font-weight="500">Advanced php.ini</text>
+  <text x="720" y="352" fill="#8294b4" font-family="system-ui" font-size="13" font-weight="500">Site logs</text>
+  <line x1="90" y1="360" x2="200" y2="360" stroke="#8068ff" stroke-width="2"/>
+  <!-- Body - Left panel -->
+  <rect x="90" y="390" width="720" height="340" rx="14" fill="#0b1424" stroke="#273853"/>
+  <text x="110" y="425" fill="#7f91b0" font-family="Space Grotesk,monospace" font-size="9" font-weight="700" letter-spacing="1.5">PHP VERSION</text>
+  <rect x="110" y="435" width="280" height="44" rx="9" fill="#121a2a" stroke="#2d405e"/>
+  <text x="130" y="465" fill="#fff" font-family="system-ui" font-size="14" font-weight="500">8.5.14</text>
+  <text x="350" y="465" fill="#8068ff" font-family="system-ui" font-size="14">▼</text>
+  <text x="430" y="425" fill="#7f91b0" font-family="Space Grotesk,monospace" font-size="9" font-weight="700" letter-spacing="1.5">ENVIRONMENT</text>
+  <rect x="430" y="435" width="280" height="44" rx="9" fill="#121a2a" stroke="#2d405e"/>
+  <text x="450" y="465" fill="#fff" font-family="system-ui" font-size="14" font-weight="500">Live / Production</text>
+  <text x="670" y="465" fill="#8068ff" font-family="system-ui" font-size="14">▼</text>
+  <text x="110" y="510" fill="#fff" font-family="system-ui" font-size="13" font-weight="600">PHP extensions</text>
+  <text x="300" y="510" fill="#64eec5" font-family="system-ui" font-size="13" font-weight="600">10 enabled</text>
+  <!-- Extension chips -->
+  <g font-family="Space Grotesk,monospace" font-size="11" font-weight="600">
+    <rect x="110" y="525" width="70" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="145" y="545" text-anchor="middle" fill="#c7c0ff">curl</text>
+    <rect x="190" y="525" width="80" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="230" y="545" text-anchor="middle" fill="#c7c0ff">fileinfo</text>
+    <rect x="280" y="525" width="60" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="310" y="545" text-anchor="middle" fill="#c7c0ff">gd</text>
+    <rect x="350" y="525" width="70" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="385" y="545" text-anchor="middle" fill="#c7c0ff">intl</text>
+    <rect x="430" y="525" width="90" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="475" y="545" text-anchor="middle" fill="#c7c0ff">mbstring</text>
+    <rect x="530" y="525" width="80" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="570" y="545" text-anchor="middle" fill="#c7c0ff">mysqli</text>
+    <rect x="620" y="525" width="90" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="665" y="545" text-anchor="middle" fill="#c7c0ff">openssl</text>
+    <rect x="110" y="565" width="100" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="160" y="585" text-anchor="middle" fill="#c7c0ff">pdo_mysql</text>
+    <rect x="220" y="565" width="80" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="260" y="585" text-anchor="middle" fill="#c7c0ff">sodium</text>
+    <rect x="310" y="565" width="60" height="30" rx="15" fill="#181637" stroke="#493d82"/>
+    <text x="340" y="585" text-anchor="middle" fill="#c7c0ff">zip</text>
+  </g>
+  <!-- Body - Right panel (Security) -->
+  <rect x="830" y="390" width="370" height="340" rx="14" fill="#0b1424" stroke="#273853"/>
+  <text x="850" y="425" fill="#64eec5" font-family="Space Grotesk,monospace" font-size="10" font-weight="700" letter-spacing="1.5">BOUNDARIES ACTIVE</text>
+  <g font-family="system-ui">
+    <!-- Security item 1 -->
+    <circle cx="860" cy="460" r="11" fill="#113a34"/>
+    <text x="860" y="464" text-anchor="middle" fill="#68efc7" font-size="12">✓</text>
+    <text x="885" y="455" fill="#fff" font-size="14" font-weight="600">Private runtime storage</text>
+    <text x="885" y="475" fill="#8292ad" font-size="12">Sessions, temp, uploads, and logs stay outside htdocs.</text>
+    <!-- Security item 2 -->
+    <circle cx="860" cy="515" r="11" fill="#113a34"/>
+    <text x="860" y="519" text-anchor="middle" fill="#68efc7" font-size="12">✓</text>
+    <text x="885" y="510" fill="#fff" font-size="14" font-weight="600">Restricted filesystem</text>
+    <text x="885" y="530" fill="#8292ad" font-size="12">open_basedir limits PHP to this site and its profile.</text>
+    <!-- Security item 3 -->
+    <circle cx="860" cy="570" r="11" fill="#113a34"/>
+    <text x="860" y="574" text-anchor="middle" fill="#68efc7" font-size="12">✓</text>
+    <text x="885" y="565" fill="#fff" font-size="14" font-weight="600">Least-privilege database</text>
+    <text x="885" y="585" fill="#8292ad" font-size="12">One strong-password user, scoped to one database.</text>
+    <!-- Security item 4 -->
+    <circle cx="860" cy="625" r="11" fill="#113a34"/>
+    <text x="860" y="629" text-anchor="middle" fill="#68efc7" font-size="12">✓</text>
+    <text x="885" y="620" fill="#fff" font-size="14" font-weight="600">Private NTFS policy</text>
+    <text x="885" y="640" fill="#8292ad" font-size="12">Owner, SYSTEM, and administrators only.</text>
+  </g>
+  <!-- Footer note -->
+  <rect x="60" y="740" width="1160" height="20" fill="#22314b" stroke-width="0 0 1 0"/>
+  <text x="640" y="755" text-anchor="middle" fill="#8293b1" font-family="system-ui" font-size="12">Advanced when you need it, safe by default. Credentials are Windows-encrypted, reveal only after confirmation, and never travel inside a Portal export.</text>
+  <!-- Placeholder notice -->
+  <rect x="440" y="660" width="400" height="60" rx="8" fill="#6d5dfc22" stroke="#6d5dfc44"/>
+  <text x="640" y="695" text-anchor="middle" fill="#9b8fff" font-family="system-ui" font-size="13" font-weight="600">📸 Replace with real isolation profile screenshot</text>
+</svg>

@@ -359,6 +359,21 @@ export class VhostManager {
     return target
   }
 
+  /** Point isolated sites at a newer patch of the same PHP branch. Returns the changed hosts. */
+  async movePhp(from: string[], version: string): Promise<VirtualHost[]> {
+    const all = await this.store.getVhosts()
+    const moved = all.filter((item) => item.isolation && from.includes(item.isolation.phpVersion))
+    if (!moved.length) return []
+    for (const item of moved) item.isolation = { ...item.isolation!, phpVersion: version }
+    await this.store.setVhosts(all)
+    const ids = new Set(moved.map((item) => item.id))
+    const apps = await this.store.getInstalledApps()
+    await this.store.setInstalledApps(apps.map((item) => ids.has(item.siteId) ? { ...item, phpVersion: version } : item))
+    await this.render()
+    this.logs.add('system', 'info', `Moved ${moved.length} isolated site(s) to PHP ${version}.`)
+    return moved
+  }
+
   async setEnabled(id: string, enabled: boolean): Promise<VirtualHost> {
     const all = await this.store.getVhosts()
     const target = all.find((item) => item.id === id)
@@ -494,7 +509,7 @@ export class VhostManager {
     const cgiUrl = `/weebx-site-${vhost.id.replace(/-/g, '')}/`
     return [
       `    ErrorLog "${join(profilePaths.logs, 'apache-error.log').replace(/\\/g, '/')}"`,
-      `    CustomLog "${join(profilePaths.logs, 'apache-access.log').replace(/\\/g, '/')}" combined`,
+      `    CustomLog "${join(profilePaths.logs, 'apache-access.log').replace(/\\/g, '/')}" "%h %l %u %t \\"%r\\" %>s %b \\"%{Referer}i\\" \\"%{User-Agent}i\\""`,
       `    ScriptAlias ${cgiUrl} "${phpRoot}/"`,
       `    <Directory "${phpRoot}">`,
       '        Options None',

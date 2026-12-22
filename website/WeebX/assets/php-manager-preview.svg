@@ -1,0 +1,81 @@
+<svg width="1280" height="800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#0c111e"/>
+      <stop offset="100%" style="stop-color:#0e1520"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#6d5dfc"/>
+      <stop offset="100%" style="stop-color:#9b8fff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="8" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1280" height="800" fill="url(#bg)"/>
+  <!-- Window chrome -->
+  <rect x="60" y="40" width="1160" height="720" rx="12" fill="#0e121a" stroke="#1e2634" stroke-width="1"/>
+  <rect x="60" y="40" width="1160" height="44" rx="12" fill="#0c0f16"/>
+  <circle cx="85" cy="62" r="6" fill="#ff5f57"/>
+  <circle cx="103" cy="62" r="6" fill="#febc2e"/>
+  <circle cx="121" cy="62" r="6" fill="#28ca42"/>
+  <text x="640" y="68" text-anchor="middle" fill="#7a8496" font-family="system-ui" font-size="12" font-weight="500">WeebX · PHP Version Manager</text>
+  <!-- Header bar -->
+  <rect x="60" y="84" width="1160" height="72" fill="#0c0f16" stroke="#1e2634" stroke-width="0 0 1 0"/>
+  <text x="90" y="120" fill="#70659d" font-family="system-ui" font-size="10" font-weight="800" letter-spacing="1.5">PHP RUNTIME</text>
+  <text x="90" y="142" fill="#fff" font-family="system-ui" font-size="22" font-weight="700">PHP versions</text>
+  <rect x="950" y="100" width="150" height="40" rx="7" fill="#6d5dfc"/>
+  <text x="1025" y="128" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="12" font-weight="600">+ Add PHP version</text>
+  <rect x="1110" y="100" width="100" height="40" rx="7" fill="#1e2a3e" stroke="#2c3650"/>
+  <text x="1160" y="128" text-anchor="middle" fill="#707d94" font-family="system-ui" font-size="11" font-weight="500">Active 8.5.14</text>
+  <!-- Profile tabs -->
+  <rect x="750" y="100" width="180" height="40" rx="7" fill="#101522" stroke="#332e58"/>
+  <rect x="752" y="102" width="86" height="36" rx="5" fill="#6d5dfc"/>
+  <text x="795" y="127" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="11" font-weight="700">Development</text>
+  <text x="875" y="127" text-anchor="middle" fill="#78849a" font-family="system-ui" font-size="11" font-weight="700">Live / Production</text>
+  <!-- PHP versions list -->
+  <g font-family="system-ui">
+    <!-- 8.2 -->
+    <rect x="90" y="180" width="1100" height="88" rx="10" fill="#121a2a" stroke="#263149"/>
+    <text x="110" y="220" fill="#fff" font-size="32" font-weight="700" font-family="Space Grotesk,Consolas,monospace">8.2<tspan font-size="16" fill="#8378d8">.37</tspan></text>
+    <text x="220" y="215" fill="#fff" font-size="16" font-weight="600">PHP 8.2.37</text>
+    <text x="220" y="240" fill="#758198" font-size="12">Installed · isolated php.ini and extensions</text>
+    <rect x="1050" y="210" width="120" height="36" rx="7" fill="#1e2a3e" stroke="#2c3650"/>
+    <text x="1110" y="235" text-anchor="middle" fill="#c8d0df" font-size="12" font-weight="500">Use this version</text>
+    <!-- 8.3 -->
+    <rect x="90" y="284" width="1100" height="88" rx="10" fill="#121a2a" stroke="#263149"/>
+    <text x="110" y="324" fill="#fff" font-size="32" font-weight="700" font-family="Space Grotesk,Consolas,monospace">8.3<tspan font-size="16" fill="#8378d8">.38</tspan></text>
+    <text x="220" y="319" fill="#fff" font-size="16" font-weight="600">PHP 8.3.38</text>
+    <text x="220" y="344" fill="#758198" font-size="12">Installed · isolated php.ini and extensions</text>
+    <rect x="1050" y="314" width="120" height="36" rx="7" fill="#1e2a3e" stroke="#2c3650"/>
+    <text x="1110" y="339" text-anchor="middle" fill="#c8d0df" font-size="12" font-weight="500">Use this version</text>
+    <!-- 8.4 -->
+    <rect x="90" y="388" width="1100" height="88" rx="10" fill="#121a2a" stroke="#263149"/>
+    <text x="110" y="428" fill="#fff" font-size="32" font-weight="700" font-family="Space Grotesk,Consolas,monospace">8.4<tspan font-size="16" fill="#8378d8">.29</tspan></text>
+    <text x="220" y="423" fill="#fff" font-size="16" font-weight="600">PHP 8.4.29</text>
+    <text x="220" y="448" fill="#758198" font-size="12">Installed · isolated php.ini and extensions</text>
+    <rect x="1050" y="418" width="120" height="36" rx="7" fill="#1e2a3e" stroke="#2c3650"/>
+    <text x="1110" y="443" text-anchor="middle" fill="#c8d0df" font-size="12" font-weight="500">Use this version</text>
+    <!-- 8.5 - Active -->
+    <rect x="90" y="492" width="1100" height="88" rx="10" fill="#181632" stroke="#5c50bd" filter="url(#glow)"/>
+    <rect x="93" y="495" width="4" height="82" rx="2" fill="#7567f7"/>
+    <text x="110" y="532" fill="#fff" font-size="32" font-weight="700" font-family="Space Grotesk,Consolas,monospace">8.5<tspan font-size="16" fill="#9b8fff">.14</tspan></text>
+    <text x="220" y="527" fill="#fff" font-size="16" font-weight="600">PHP 8.5.14</text>
+    <text x="220" y="552" fill="#758198" font-size="12">Installed · official Windows x64 NTS</text>
+    <text x="1000" y="532" fill="#65dfad" font-size="12" font-weight="800" text-transform="uppercase">✓ Active</text>
+    <rect x="1050" y="518" width="120" height="36" rx="7" fill="#1e2a3e" stroke="#2c3650" opacity="0.5"/>
+    <text x="1110" y="543" text-anchor="middle" fill="#c8d0df" font-size="12" font-weight="500">In use</text>
+  </g>
+  <!-- Footer note -->
+  <text x="640" y="620" text-anchor="middle" fill="#7f8ba2" font-family="system-ui" font-size="12" line-height="1.6">
+    <tspan fill="#afa6ff" font-weight="800">Automatic</tspan> reads official PHP Windows metadata and verifies SHA-256. 
+    <tspan fill="#afa6ff" font-weight="800">Manual / advanced</tspan> validates PHP 8.2+, x64, NTS, CGI, and extensions before installation.
+  </text>
+  <!-- Placeholder notice -->
+  <rect x="440" y="660" width="400" height="60" rx="8" fill="#6d5dfc22" stroke="#6d5dfc44"/>
+  <text x="640" y="695" text-anchor="middle" fill="#9b8fff" font-family="system-ui" font-size="13" font-weight="600">📸 Replace with real PHP manager screenshot</text>
+</svg>

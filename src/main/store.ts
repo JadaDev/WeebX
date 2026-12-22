@@ -48,6 +48,7 @@ async function unprotectPassword(value: string): Promise<{ password: string; sho
 export class JsonStore {
   private data: StoreData | null = null
   private saveQueue: Promise<void> = Promise.resolve()
+  private settingsListener: ((settings: RuntimeSettings) => void) | null = null
 
   constructor(private readonly file: string) {}
 
@@ -98,6 +99,8 @@ export class JsonStore {
     return this.data
   }
 
+  onSettings(listener: (settings: RuntimeSettings) => void): void { this.settingsListener = listener }
+
   async getSettings(): Promise<RuntimeSettings> {
     return { ...(await this.load()).settings }
   }
@@ -106,6 +109,7 @@ export class JsonStore {
     const data = await this.load()
     data.settings = { ...data.settings, ...patch }
     await this.save()
+    this.settingsListener?.({ ...data.settings })
     return { ...data.settings }
   }
 

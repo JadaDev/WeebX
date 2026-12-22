@@ -19,7 +19,7 @@ const settings: RuntimeSettings = {
   startWithWindows: false,
   autoRestartApache: false,
   autoRestartMariaDb: false,
-  autoRestartDelayMs: 10000
+  autoRestartDelayMs: 10000, compatibilityRendering: false
 }
 
 describe('runtime OpenSSL paths', () => {

@@ -7,7 +7,8 @@ import {
 } from 'lucide-react'
 import type { DashboardSnapshot, InstallProgress, LogEntry, PermissionPreset, PermissionTarget, PhpRelease, PreinstalledAppActivity, PreinstalledAppCatalogItem, PreinstalledAppConnection, PreinstalledAppInstallRequest, PreinstalledAppPreflight, PreinstalledAppProgress, PreinstalledAppRecord, PublicRuntimeSettings, RuntimeSettings, ServiceId, ServiceStatus, SiteDatabaseCredential, SiteIsolationDraft, SiteLogKind, SiteLogSnapshot, SiteProfileOptions, VhostAccessDraft, VhostDraft, VirtualHost } from '../../shared/types'
 import { datedAppFolder, defaultAppDomain, MAIN_SITE_FOLDER, MAIN_SITE_VHOST_ID, mainSiteUrl } from '../../shared/site-layout'
-import { APACHE_VERSION, MARIADB_VERSION, PHPMYADMIN_VERSION, WEEBX_VERSION } from '../../shared/version'
+import { DEFAULT_PHP_VERSION, MARIADB_VERSION, WEEBX_REPOSITORY, WEEBX_VERSION, WEEBX_WEBSITE } from '../../shared/version'
+import { BUNDLED_PHP_RELEASES, newerPatch, phpSupportNote, STACK_RELEASES } from '../../shared/releases'
 import logoUrl from './assets/weebx-logo.png'
 import { ActionButton } from './ActionButton'
 import { RuntimeTunePanel } from './RuntimeTune'
@@ -20,7 +21,7 @@ type ConfigKind = 'php' | 'apache' | 'vhosts' | 'mariadb'
 
 const emptySnapshot: DashboardSnapshot = {
   services: [], ports: [], virtualHosts: [], phpVersions: [], stackComponents: [], elevated: false,
-  settings: { runtimeRoot: '', htdocsRoot: '', apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPasswordSet: false, mariadbPasswordStrength: 'empty', activePhpVersion: '8.5.12', phpProfile: 'development', setupComplete: false, startOnLaunch: false, minimizeToTray: true, checkPortsBeforeStart: true, startWithWindows: false, autoRestartApache: false, autoRestartMariaDb: false, autoRestartDelayMs: 10000 }
+  settings: { runtimeRoot: '', htdocsRoot: '', apachePort: 80, apacheSslPort: 443, mariadbPort: 3306, mariadbPasswordSet: false, mariadbPasswordStrength: 'empty', activePhpVersion: DEFAULT_PHP_VERSION, phpProfile: 'development', setupComplete: false, startOnLaunch: false, minimizeToTray: true, checkPortsBeforeStart: true, startWithWindows: false, autoRestartApache: false, autoRestartMariaDb: false, autoRestartDelayMs: 10000, compatibilityRendering: false }
 }
 
 const nav: { id: Page; label: string; icon: typeof Gauge }[] = [
@@ -85,7 +86,7 @@ export function App() {
   }
 
   const content: Record<Page, ReactNode> = {
-    dashboard: <Dashboard data={data} logs={logs} run={run} onChangePassword={() => { setFocusPassword(true); setPage('settings') }} />,
+    dashboard: <Dashboard data={data} logs={logs} progress={progress} run={run} onChangePassword={() => { setFocusPassword(true); setPage('settings') }} />,
     apps: <PreinstalledApps data={data} run={run} />,
     sites: <Sites data={data} run={run} />,
     php: <PhpManager data={data} progress={progress} run={run} />,
@@ -100,8 +101,8 @@ export function App() {
   return <div className="shell">
     <div className="title-drag" />
     <aside>
-      <button type="button" className="brand" title="Open weebx.jadadev.com" onClick={() => void window.weebx.openExternal('https://weebx.jadadev.com/')}><Logo /><div><strong>WeebX</strong><span>Hosting Stack Manager</span></div></button>
-      <nav>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={page === id ? 'active' : ''} onClick={() => setPage(id)}><Icon size={18} /><span>{label}</span>{id === 'logs' && hasUnreadLogError && <i />}</button>)}</nav>
+      <button type="button" className="brand" title="Open weebx.jadadev.com" onClick={() => void window.weebx.openExternal(WEEBX_WEBSITE)}><Logo /><div><strong>WeebX</strong><span>Hosting Stack Manager</span></div></button>
+      <nav>{nav.map(({ id, label, icon: Icon }) => <button key={id} title={label} aria-label={label} className={page === id ? 'active' : ''} onClick={() => setPage(id)}><Icon size={18} /><span>{label}</span>{id === 'logs' && hasUnreadLogError && <i />}</button>)}</nav>
       <div className="sidebar-foot">
         <div className={`health ${data.services.every((item) => item.state === 'running') ? 'ok' : ''}`}><Activity size={16} /><div><b>{data.services.filter((item) => item.state === 'running').length}/{data.services.length} services</b><span>{data.services.some((item) => item.state === 'error') ? 'Attention needed' : 'System ready'}</span></div></div>
         <span className="version">Made by JadaDev - WeebX {WEEBX_VERSION}</span>
@@ -116,7 +117,35 @@ export function App() {
   </div>
 }
 
-function Dashboard({ data, logs, run, onChangePassword }: { data: DashboardSnapshot; logs: LogEntry[]; run: Runner; onChangePassword: () => void }) {
+/** Newest installed patch for every PHP version that the server or a site still uses. */
+function pendingPhpUpdates(data: DashboardSnapshot): string[] {
+  const installed = data.phpVersions.filter((item) => item.installed).map((item) => item.version)
+  const inUse = [data.settings.activePhpVersion, ...data.virtualHosts.flatMap((site) => site.isolation ? [site.isolation.phpVersion] : [])]
+  return [...new Set(inUse.map((version) => newerPatch(version, installed)).filter((version): version is string => Boolean(version)))]
+}
+
+function UpdateNudge({ data, progress, run }: { data: DashboardSnapshot; progress: InstallProgress | null; run: Runner }) {
+  const [working, setWorking] = useState(false)
+  const components = STACK_RELEASES.filter((item) => data.stackComponents.some((entry) => entry.id === item.component && entry.status === 'outdated'))
+  const php = pendingPhpUpdates(data)
+  if (!components.length && !php.length) return null
+  const names = [...components.map((item) => `${item.name} ${item.version}`), ...php.map((version) => `PHP ${version}`)]
+  const updateAll = async () => {
+    setWorking(true)
+    try {
+      for (const item of components) {
+        const { component, version, url, sha256 } = item
+        if ((await run(() => window.weebx.install({ component, version, url, sha256 }))) === undefined) return false
+      }
+      for (const version of php) if ((await run(() => window.weebx.upgradePhp(version))) === undefined) return false
+      return true
+    } finally { setWorking(false) }
+  }
+  const status = working && progress && !['complete', 'error'].includes(progress.phase) ? progress.message : 'Your websites, databases, and configuration are kept. Services restart briefly.'
+  return <div className="update-nudge" role="status"><Download size={16} /><span><b>Updates ready: {names.join(', ')}.</b> {status}</span><ActionButton className="primary" working={working} icon={<Download size={14} />} label="Update now" onClick={updateAll} /></div>
+}
+
+function Dashboard({ data, logs, progress, run, onChangePassword }: { data: DashboardSnapshot; logs: LogEntry[]; progress: InstallProgress | null; run: Runner; onChangePassword: () => void }) {
   const [heroBusy, setHeroBusy] = useState<'start' | 'stop' | null>(null)
   const running = data.services.filter((item) => item.state === 'running').length
   const allRunning = data.services.length > 0 && running === data.services.length
@@ -131,6 +160,7 @@ function Dashboard({ data, logs, run, onChangePassword }: { data: DashboardSnaps
   }
   return <>
     <div className="hero"><div><span className="eyebrow"><Zap size={14} /> HOSTING CONTROL PLANE</span><h2>Local Web Hosting<br /><em>Stack Manager.</em></h2><p>Run Apache, MariaDB and multiple PHP versions from one quiet control plane.</p><div className="hero-actions"><ActionButton className="primary" disabled={allRunning || heroBusy === 'stop'} working={heroBusy === 'start'} icon={<Play size={16} fill="currentColor" />} label="Start all" onClick={() => runStack('start')} /><ActionButton disabled={!anyRunning || heroBusy === 'start'} working={heroBusy === 'stop'} icon={<Square size={15} fill="currentColor" />} label="Stop all" onClick={() => runStack('stop')} /></div></div><ServiceOrbit running={running} total={data.services.length} /></div>
+    <UpdateNudge data={data} progress={progress} run={run} />
     {(() => { const status = passwordSecurityStatus(data.settings); return status.tone === 'secure' ? <div className="security-nudge secure-state"><ShieldCheck size={14} /><span>MariaDB password: Secure status ({data.settings.phpProfile === 'production' ? 'Live / Production' : 'Development'}).</span></div> : <button type="button" className={`security-nudge ${status.tone}`} onClick={onChangePassword}><CircleAlert size={14} /><span>MariaDB password: {status.label}. {status.message}</span><ChevronRight size={14} /></button> })()}
     {data.settings.phpProfile === 'development' && <div className="security-nudge environment-nudge"><CircleAlert size={14} /><span>Development mode can display application errors. Switch PHP to Live / Production before exposing websites publicly.</span></div>}
     <div className="section-title"><div><h3>Services</h3><p>Processes managed by WeebX</p></div></div>
@@ -392,7 +422,7 @@ function PreinstalledApps({ data, run }: { data: DashboardSnapshot; run: Runner 
   const begin = async (app: PreinstalledAppCatalogItem) => {
     const versions = compatibleVersions(app)
     if (!versions.length) return
-    const phpVersion = versions.find((item) => item.version.startsWith(app.php.recommended))?.version ?? versions.at(-1)!.version
+    const phpVersion = versions.filter((item) => item.version.startsWith(`${app.php.recommended}.`)).at(-1)?.version ?? versions.at(-1)!.version
     const key = app.id.replace(/[^a-z0-9]+/g, '_')
     setSelected(app); setStep(0); setCompleted(null); setProgress(null); setCredential(null); setPreflight(null); setWizardError(null)
     setDraft({
@@ -476,7 +506,7 @@ function PreinstalledApps({ data, run }: { data: DashboardSnapshot; run: Runner 
     <div className="apps-hero"><div><span><Sparkles size={13} /> ONE-CLICK APPLICATIONS</span><h2>Your next site, ready in minutes.</h2><p>WeebX handles the package, domain, HTTPS, PHP runtime, modules, database identity, and audit trail. Auto setup apps finish completely; Manual finish apps keep their own installer.</p></div><div className="apps-hero-stat"><b>{catalog.length}</b><span>open-source apps</span><small>{installed.length} installed locally</small></div></div>
     <div className="apps-tabs"><button className={view === 'catalog' ? 'active' : ''} onClick={() => setView('catalog')}><PackageOpen size={15} /> App library <span>{catalog.length}</span></button><button className={view === 'installed' ? 'active' : ''} onClick={() => setView('installed')}><ShieldCheck size={15} /> Installed <span>{installed.length}</span></button><button className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}><ListChecks size={15} /> Activity <span>{activity.length}</span></button></div>
 
-    {view === 'catalog' && <><div className="apps-toolbar"><label><Search size={15} /><input aria-label="Search apps" placeholder="Search apps, categories, or use cases…" value={search} onChange={(event) => setSearch(event.target.value)} /></label><div className="category-scroll">{categories.map((item) => <button key={item} className={category === item ? 'active' : ''} onClick={() => setCategory(item)}>{item === 'all' ? 'All apps' : item}</button>)}</div></div>
+    {view === 'catalog' && <><div className="apps-toolbar"><label><Search size={15} /><input aria-label="Search apps" placeholder="Search apps, categories, or use cases…" value={search} onChange={(event) => setSearch(event.target.value)} /></label><div className="category-scroll">{categories.map((item) => <button key={item} className={category === item ? 'active' : ''} onClick={() => setCategory(item)}>{item === 'all' ? 'All apps' : item === 'cms' ? 'CMS' : item}</button>)}</div></div>
       <div className="app-catalog">{visible.map((app) => { const versions = compatibleVersions(app); const isInstalled = installedIds.has(app.id); return <article className={`app-card app-${app.category}`} key={app.id}><div className="app-card-top"><AppLogo id={app.id} name={app.name} /><div className="app-badges"><span>{app.category}</span>{app.setup === 'automatic' ? <span className="auto"><Sparkles size={10} /> Auto setup</span> : <span className="manual">Manual finish</span>}</div></div><h3>{app.name}</h3><p>{app.description}</p><small className="app-setup-hint">{app.setupSummary}</small><div className="app-meta"><span>v{app.version}</span><span>{app.license}</span><span>PHP {app.php.minimum}+</span></div><div className="app-card-foot">{!versions.length ? <span className="compat-error"><CircleAlert size={13} /> No compatible PHP installed</span> : <span className="compat-ok"><Check size={13} /> PHP {versions.map((item) => item.version).join(', ')}</span>}<ActionButton className="primary" disabled={!versions.length} label={isInstalled ? 'Install another' : 'Install'} icon={<ChevronRight size={14} />} onClick={() => begin(app)} /></div></article> })}</div>
       {!visible.length && <div className="big-empty app-empty"><Search size={28} /><h3>No apps found</h3><p>Try another search or category.</p></div>}</>}
 
@@ -543,17 +573,10 @@ function appPhpCompatible(version: string, minimum: string, maximum?: string): b
   return number(version) >= number(minimum) && (!maximum || number(version) <= number(maximum))
 }
 
-const fallbackPhpReleases: PhpRelease[] = [
-  { version: '8.5.12', branch: '8.5', url: 'https://windows.php.net/downloads/releases/php-8.5.12-nts-Win32-vs17-x64.zip', sha256: '2ab242af38d76bdf417cde5ec048b1bcd76a5a40f39a3d15d5f046f38571c477', size: '34 MB', compiler: 'VS17-X64', channel: 'stable' },
-  { version: '8.4.27', branch: '8.4', url: 'https://windows.php.net/downloads/releases/php-8.4.27-nts-Win32-vs17-x64.zip', sha256: '93bd8a815a52156606fb906d0573437908c61f96e2cc52c03a51e36a41bf5236', size: '34 MB', compiler: 'VS17-X64', channel: 'stable' },
-  { version: '8.3.36', branch: '8.3', url: 'https://windows.php.net/downloads/releases/php-8.3.36-nts-Win32-vs16-x64.zip', sha256: '3c9242622c7402b47c38d2ec2ed779cef3a290fd6f2bde6c35f9c482699e7900', size: '33 MB', compiler: 'VS16-X64', channel: 'security' },
-  { version: '8.2.35', branch: '8.2', url: 'https://windows.php.net/downloads/releases/php-8.2.35-nts-Win32-vs16-x64.zip', sha256: '798ffa4b9ce22a820d57048e9695df7245bf917ed067917f256942a10918a8cc', size: '32 MB', compiler: 'VS16-X64', channel: 'security' }
-]
-
 function PhpManager({ data, progress, run }: { data: DashboardSnapshot; progress: InstallProgress | null; run: Runner }) {
   const [addOpen, setAddOpen] = useState(false)
   const [addMode, setAddMode] = useState<'automatic' | 'manual'>('automatic')
-  const [releases, setReleases] = useState<PhpRelease[]>(fallbackPhpReleases)
+  const [releases, setReleases] = useState<PhpRelease[]>([...BUNDLED_PHP_RELEASES])
   const [releaseMessage, setReleaseMessage] = useState('Checking the official PHP release list...')
   const [importing, setImporting] = useState(false)
   const refreshReleases = async () => {
@@ -566,6 +589,8 @@ function PhpManager({ data, progress, run }: { data: DashboardSnapshot; progress
     }
   }
   useEffect(() => { void refreshReleases() }, [])
+  const updates = pendingPhpUpdates(data)
+  const sitesUsing = (version: string) => data.virtualHosts.filter((site) => site.isolation?.phpVersion === version).length
   const importArchive = async () => {
     setImporting(true)
     try {
@@ -575,7 +600,7 @@ function PhpManager({ data, progress, run }: { data: DashboardSnapshot; progress
   }
   return <><div className="page-toolbar"><div><h2>PHP runtime</h2><p>Switch isolated PHP versions and choose Development or hardened Live / Production settings.</p></div><div className="runtime-controls"><ActionButton icon={<Plus size={15} />} label="Add PHP version" onClick={() => setAddOpen(true)} /><div className="profile-switch"><ActionButton className={data.settings.phpProfile === 'development' ? 'active' : ''} label="Development" hideLabelWhenBusy={false} onClick={async () => (await run(() => window.weebx.setPhpProfile('development'))) !== undefined} /><ActionButton className={data.settings.phpProfile === 'production' ? 'active' : ''} label="Live / Production" hideLabelWhenBusy={false} onClick={async () => (await run(() => window.weebx.setPhpProfile('production'))) !== undefined} /></div><div className="active-runtime"><Code2 size={17} /><span>Active</span><b>{data.settings.activePhpVersion}</b></div></div></div>
     {progress && !['complete', 'error'].includes(progress.phase) && <div className="progress-card"><div><Download size={18} /><b>{progress.component} {progress.version}</b><span>{progress.message}{progress.elapsedSeconds != null ? ` · ${progress.elapsedSeconds}s` : ''}{progress.etaSeconds != null ? ` · ${progress.etaSeconds}s left` : ''}</span></div><div className="progress-track"><i style={{ width: `${progress.percent}%` }} /></div>{progress.detail && <small>{progress.detail}</small>}</div>}
-    <div className="version-list">{data.phpVersions.map((item) => <article key={item.version} className={item.active ? 'selected' : ''}><div className="version-number"><span>{item.version.split('.').slice(0, 2).join('.')}</span><small>.{item.version.split('.')[2]}</small></div><div className="version-info"><h3>PHP {item.version}</h3><p>Installed · isolated php.ini and extensions</p></div>{item.active && <span className="active-pill"><Check size={13} /> Active</span>}<ActionButton disabled={item.active} icon={item.active ? <Check size={13} /> : undefined} label={item.active ? 'In use' : 'Use this version'} onClick={async () => (await run(() => window.weebx.selectPhp(item.version))) !== undefined} /></article>)}{!data.phpVersions.length && <div className="big-empty"><Boxes size={30} /><h3>No PHP runtime installed</h3><p>Add an official version automatically or import an x64 NTS ZIP.</p><ActionButton icon={<Plus size={15} />} label="Add PHP version" onClick={() => setAddOpen(true)} /></div>}</div>
+    <div className="version-list">{data.phpVersions.map((item) => { const support = phpSupportNote(item.version); const sites = sitesUsing(item.version); return <article key={item.version} className={item.active ? 'selected' : ''}><div className="version-number"><span>{item.version.split('.').slice(0, 2).join('.')}</span><small>.{item.version.split('.')[2]}</small></div><div className="version-info"><h3>PHP {item.version}{support && <span className="php-tag">{support.text}</span>}</h3><p>{sites ? `Used by ${sites} isolated site${sites === 1 ? '' : 's'}` : 'Installed'} · own php.ini and extensions</p></div>{item.active && <span className="active-pill"><Check size={13} /> Active</span>}{updates.includes(item.version) && <ActionButton className="primary" icon={<Download size={13} />} label="Update to this patch" title={`Move the server and sites from older PHP ${item.version.split('.').slice(0, 2).join('.')} releases to ${item.version}`} onClick={async () => (await run(() => window.weebx.upgradePhp(item.version))) !== undefined} />}<ActionButton disabled={item.active} icon={item.active ? <Check size={13} /> : undefined} label={item.active ? 'In use' : 'Use this version'} onClick={async () => (await run(() => window.weebx.selectPhp(item.version))) !== undefined} />{!item.active && !sites && <ActionButton className="php-remove" title={`Remove PHP ${item.version}`} icon={<Trash2 size={14} />} onClick={async () => (await run(() => window.weebx.removePhp(item.version))) === true} />}</article> })}{!data.phpVersions.length && <div className="big-empty"><Boxes size={30} /><h3>No PHP runtime installed</h3><p>Add an official version automatically or import an x64 NTS ZIP.</p><ActionButton icon={<Plus size={15} />} label="Add PHP version" onClick={() => setAddOpen(true)} /></div>}</div>
     <div className="panel runtime-note"><ShieldCheck size={21} /><div><h3>Version isolation</h3><p>Every PHP build keeps its own <code>php.ini</code> and extensions. Switching rewrites the Apache CGI binding and restarts Apache automatically.</p></div></div>
     <RuntimeTunePanel phpVersion={data.settings.activePhpVersion} run={run} />
     <ComponentInstaller data={data} progress={progress} run={run} />
@@ -584,17 +609,12 @@ function PhpManager({ data, progress, run }: { data: DashboardSnapshot; progress
 }
 
 function ComponentInstaller({ data, progress, run }: { data: DashboardSnapshot; progress: InstallProgress | null; run: Runner }) {
-  const components = [
-    { component: 'apache' as const, version: APACHE_VERSION, name: 'Apache HTTP Server', source: 'Apache Lounge · VS18 x64', url: 'https://www.apachelounge.com/download/VS18/binaries/httpd-2.4.69-261002-Win64-VS18.zip', sha256: '9f1f93cab9a0c6dc5e628aa640784bb30347f93fcd01b46a4c0d6b5ba76bf4e2' },
-    { component: 'mariadb' as const, version: MARIADB_VERSION, name: 'MariaDB Server', source: 'MariaDB Foundation · x64', url: 'https://mirror.mariadb.org/mariadb-12.3.3/winx64-packages/mariadb-12.3.3-winx64.zip', sha256: '4b5706b47148b47c8f36963c8352d1ddee37a1287b4690428f631a74b09b85a0' },
-    { component: 'phpmyadmin' as const, version: PHPMYADMIN_VERSION, name: 'phpMyAdmin', source: 'Official all-languages build', url: 'https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-all-languages.zip', sha256: '2d2e13c735366d318425c78e4ee2cc8fc648d77faba3ddea2cd516e43885733f' }
-  ]
-  return <div className="components"><div className="section-title"><div><h3>Stack components</h3><p>Install or update only when you choose to. Your sites and databases are kept.</p></div></div><div className="component-grid">{components.map((item) => {
+  return <div className="components"><div className="section-title"><div><h3>Stack components</h3><p>Install or update only when you choose to. Your sites and databases are kept.</p></div></div><div className="component-grid">{STACK_RELEASES.map((item) => {
     const state = data.stackComponents.find((entry) => entry.id === item.component)
     const status = state?.status ?? 'missing'
     const busy = progress?.component === item.component && !['complete', 'error'].includes(progress.phase)
-    const label = busy ? 'Working…' : status === 'installed' ? 'Installed' : status === 'outdated' ? 'Requires Updating' : 'Install'
-    return <article key={item.component}><div className="component-icon">{item.component === 'apache' ? <Server /> : item.component === 'mariadb' ? <Database /> : <Globe2 />}</div><h3>{item.name}</h3><b>{item.version}</b><p>{item.source}</p><small>{status === 'missing' ? 'Not installed' : state?.installedVersion ? `Installed ${state.installedVersion}` : 'Installed'}</small><ActionButton className={status} disabled={busy || status === 'installed'} working={busy} icon={status === 'installed' ? <Check size={14} /> : <Download size={14} />} label={label} onClick={async () => (await run(() => window.weebx.install(item))) !== undefined} /></article>
+    const label = busy ? 'Working…' : status === 'installed' ? 'Installed' : status === 'outdated' ? `Update to ${item.version}` : 'Install'
+    return <article key={item.component}><div className="component-icon">{item.component === 'apache' ? <Server /> : item.component === 'mariadb' ? <Database /> : <Globe2 />}</div><h3>{item.name}</h3><b>{item.version}</b><p>{item.source}</p><small>{status === 'missing' ? 'Not installed' : state?.installedVersion ? `Installed ${state.installedVersion}` : 'Installed'}</small><ActionButton className={status} disabled={busy || status === 'installed'} working={busy} icon={status === 'installed' ? <Check size={14} /> : <Download size={14} />} label={label} onClick={async () => (await run(() => window.weebx.install({ component: item.component, version: item.version, url: item.url, sha256: item.sha256 }))) !== undefined} /></article>
   })}</div></div>
 }
 
@@ -716,9 +736,9 @@ function SettingsPage({ settings, elevated, mariaDbRunning, run, focusPassword, 
       <div className="password-policy-grid"><b>Password state</b><b>Development</b><b>Live / Production</b><span>Empty</span><span>Warning</span><span className="critical">Critical warning</span><span>Weak</span><span>Warning</span><span className="high">High-priority warning</span><span>Strong</span><span className="secure">Secure status</span><span className="secure">Secure status</span></div><p className="credential-note">A non-empty password is encrypted with Windows and is only decrypted into this screen after an explicit reveal confirmation. It auto-hides after 30 seconds or when WeebX loses focus. phpMyAdmin uses cookie login and remains restricted to this machine.</p>
     </div>
     <div className="panel setting-block recovery-settings"><PanelTitle icon={<RefreshCw size={17} />} title="Crash recovery" /><p>Choose how long WeebX waits before restarting Apache or MariaDB after an unexpected exit.</p><label>Restart delay<select value={form.autoRestartDelayMs} onChange={(event) => setForm({ ...form, autoRestartDelayMs: Number(event.target.value) as RuntimeSettings['autoRestartDelayMs'] })}><option value={5000}>5 seconds</option><option value={10000}>10 seconds</option><option value={30000}>30 seconds</option><option value={60000}>1 minute</option><option value={300000}>5 minutes</option></select></label><div className="recovery-summary"><span className={form.autoRestartApache ? 'enabled' : ''}>Apache {form.autoRestartApache ? 'on' : 'off'}</span><span className={form.autoRestartMariaDb ? 'enabled' : ''}>MariaDB {form.autoRestartMariaDb ? 'on' : 'off'}</span></div></div>
-    <div className="panel setting-block"><PanelTitle icon={<Settings size={17} />} title="Behavior" /><Toggle checked={form.startOnLaunch} onChange={(startOnLaunch) => setForm({ ...form, startOnLaunch })} label="Start Apache and MariaDB when WeebX opens" /><Toggle checked={form.startWithWindows} onChange={(startWithWindows) => setForm({ ...form, startWithWindows })} label="Automatically start WeebX on Windows startup" /><Toggle checked={form.minimizeToTray} onChange={(minimizeToTray) => setForm({ ...form, minimizeToTray })} label="Keep running in the notification area" /><Toggle checked={form.checkPortsBeforeStart} onChange={(checkPortsBeforeStart) => setForm({ ...form, checkPortsBeforeStart })} label="Check port ownership before starting" /></div>
+    <div className="panel setting-block"><PanelTitle icon={<Settings size={17} />} title="Behavior" /><Toggle checked={form.startOnLaunch} onChange={(startOnLaunch) => setForm({ ...form, startOnLaunch })} label="Start Apache and MariaDB when WeebX opens" /><Toggle checked={form.startWithWindows} onChange={(startWithWindows) => setForm({ ...form, startWithWindows })} label="Automatically start WeebX on Windows startup" /><Toggle checked={form.minimizeToTray} onChange={(minimizeToTray) => setForm({ ...form, minimizeToTray })} label="Keep running in the notification area" /><Toggle checked={form.checkPortsBeforeStart} onChange={(checkPortsBeforeStart) => setForm({ ...form, checkPortsBeforeStart })} label="Check port ownership before starting" /><Toggle checked={form.compatibilityRendering} onChange={(compatibilityRendering) => setForm({ ...form, compatibilityRendering })} label="Compatibility rendering for VNC and virtual machines (applies after restarting WeebX; Remote Desktop uses it automatically)" /></div>
     <ActionButton className="primary save-settings" icon={<Save size={16} />} label="Save settings" onClick={async () => (await run(() => window.weebx.updateSettings(form))) !== undefined} />
-  </div><aside className="settings-side"><div className={`admin-card ${elevated ? 'elevated' : ''}`}><ShieldCheck size={25} /><h3>{elevated ? 'Administrator mode' : 'Standard mode'}</h3><p>{elevated ? 'WeebX can update your Windows hosts file.' : 'Administrator mode lets the app wizard map local domains automatically.'}</p>{!elevated && <ActionButton className="admin-restart" icon={<ShieldCheck size={14} />} label="Restart as administrator" onClick={() => run(() => window.weebx.restartAsAdministrator(), false)} />}</div><div className="panel links"><h3>Quick links</h3><ActionButton icon={<ExternalLink size={14} />} label="PHP documentation" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal('https://www.php.net/')} /><ActionButton icon={<ExternalLink size={14} />} label="Apache documentation" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal('https://httpd.apache.org/docs/2.4/')} /><ActionButton icon={<ExternalLink size={14} />} label="MariaDB documentation" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal('https://mariadb.com/kb/en/documentation/')} /></div></aside></div>
+  </div><aside className="settings-side"><div className={`admin-card ${elevated ? 'elevated' : ''}`}><ShieldCheck size={25} /><h3>{elevated ? 'Administrator mode' : 'Standard mode'}</h3><p>{elevated ? 'WeebX can update your Windows hosts file.' : 'Administrator mode lets the app wizard map local domains automatically.'}</p>{!elevated && <ActionButton className="admin-restart" icon={<ShieldCheck size={14} />} label="Restart as administrator" onClick={() => run(() => window.weebx.restartAsAdministrator(), false)} />}</div><div className="panel links"><h3>Quick links</h3><ActionButton icon={<Globe2 size={14} />} label="WeebX website" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal(WEEBX_WEBSITE)} /><ActionButton icon={<Code2 size={14} />} label="Source code on GitHub" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal(WEEBX_REPOSITORY)} /><ActionButton icon={<ExternalLink size={14} />} label="PHP documentation" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal('https://www.php.net/')} /><ActionButton icon={<ExternalLink size={14} />} label="Apache documentation" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal('https://httpd.apache.org/docs/2.4/')} /><ActionButton icon={<ExternalLink size={14} />} label="MariaDB documentation" hideLabelWhenBusy={false} onClick={() => window.weebx.openExternal('https://mariadb.com/kb/en/documentation/')} /></div></aside></div>
 }
 
 function SecuritySetup({ run, error }: { run: Runner; error: string | null }) {

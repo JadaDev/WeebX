@@ -1,4 +1,4 @@
-import { access, cp, mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { access, cp, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import type { InstallProgress, InstallRequest, InstallResult, PhpProfile, PhpRelease, PhpVersion } from '../shared/types'
@@ -9,13 +9,70 @@ import { runtimePaths } from './paths'
 import { isPhpMyAdminInstall, mariaDbHasData, preserveDuringUpdate, STACK_PRESERVE } from './stack-components'
 import { runMariaDbClient } from './mariadb-password'
 import { WEEBX_VERSION } from '../shared/version'
+import { newerPatch, PHP_SECURITY_END, phpBranch } from '../shared/releases'
+import { bundledComponent, readBundledRuntime } from './bundled-runtime'
 import { downloadTrustedHttps, readTrustedHttps } from './secure-download'
+
+function channelFor(version: string): PhpVersion['channel'] {
+  // Upstream provides two years of bug fixes, then two years of security fixes.
+  const end = PHP_SECURITY_END[phpBranch(version)]
+  if (!end) return 'stable'
+  const activeUntil = new Date(`${Number(end.slice(0, 4)) - 2}-12-31T23:59:59Z`)
+  return Date.now() > activeUntil.getTime() ? 'security' : 'stable'
+}
 
 type ProgressListener = (progress: InstallProgress) => void
 const ALLOWED_DOWNLOAD_HOSTS = new Set(['downloads.php.net', 'windows.php.net', 'www.apachelounge.com', 'mirror.mariadb.org', 'archive.mariadb.org', 'files.phpmyadmin.net', 'www.phpmyadmin.net'])
 
 async function exists(path: string): Promise<boolean> {
   try { await access(path); return true } catch { return false }
+}
+
+export interface InstallHooks {
+  /** Runs once the package is verified and extracted, right before files change. */
+  beforeApply?: () => Promise<void>
+}
+
+const RENAME_RETRY = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { await rename(from, to); return }
+    catch (error) {
+      if (attempt >= 12 || !RENAME_RETRY.has(String((error as NodeJS.ErrnoException).code))) throw error
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+  }
+}
+
+/**
+ * Replace an installed component and keep the old files until the new ones are
+ * in place and accepted. Any failure puts the previous version back.
+ */
+export async function replaceComponent(source: string, target: string, backup: string, preserved: string[], verify?: () => Promise<void>): Promise<void> {
+  await mkdir(backup, { recursive: true })
+  const moved: string[] = []
+  const copied: string[] = []
+  const names = (await readdir(source)).filter((name) => !preserved.includes(name))
+  try {
+    for (const name of names) {
+      if (!(await exists(join(target, name)))) continue
+      await renameWithRetry(join(target, name), join(backup, name))
+      moved.push(name)
+    }
+    for (const name of names) {
+      copied.push(name)
+      await cp(join(source, name), join(target, name), { recursive: true })
+    }
+    // Keep files the operator added, such as extra Apache modules.
+    for (const name of moved) await cp(join(backup, name), join(target, name), { recursive: true, force: false, errorOnExist: false })
+    await verify?.()
+  } catch (error) {
+    // Only touch entries this update wrote; anything not yet moved is still the original.
+    for (const name of copied) await rm(join(target, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
+    for (const name of moved) await renameWithRetry(join(backup, name), join(target, name))
+    throw error
+  }
 }
 
 export class Installer {
@@ -27,7 +84,8 @@ export class Installer {
   constructor(
     private readonly store: JsonStore,
     private readonly configs: ConfigManager,
-    private readonly logs: LogBuffer
+    private readonly logs: LogBuffer,
+    private readonly bundleRoots: () => string[] = () => []
   ) {}
 
   subscribe(listener: ProgressListener): () => void {
@@ -49,7 +107,7 @@ export class Installer {
         version,
         installed,
         active: installed && settings.activePhpVersion === version,
-        channel: version.startsWith('8.2') || version.startsWith('8.3') ? 'security' as const : 'stable' as const,
+        channel: channelFor(version),
         path: installed ? folder : undefined
       }
     }))
@@ -87,7 +145,7 @@ export class Installer {
         sha256,
         size: typeof size === 'string' ? size : 'Unknown size',
         compiler: compiler.replace(/^nts-/i, '').toUpperCase(),
-        channel: 'stable'
+        channel: channelFor(version)
       })
     }
     found.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))
@@ -141,7 +199,7 @@ export class Installer {
     }
   }
 
-  async install(request: InstallRequest): Promise<InstallResult> {
+  async install(request: InstallRequest, hooks: InstallHooks = {}): Promise<InstallResult> {
     if (!request || !['apache', 'mariadb', 'php', 'phpmyadmin'].includes(request.component) ||
         typeof request.url !== 'string' || typeof request.version !== 'string' || typeof request.sha256 !== 'string') {
       throw new Error('Invalid component installation request.')
@@ -155,24 +213,44 @@ export class Installer {
     await mkdir(paths.temp, { recursive: true })
     const archive = join(paths.temp, `${request.component}-${request.version}-${Date.now()}.zip`)
     const staging = join(paths.temp, `extract-${crypto.randomUUID()}`)
+    const backup = join(paths.temp, `previous-${crypto.randomUUID()}`)
     const target = this.targetFor(request, settings)
     const updating = await this.isUpdate(request, target)
     const dataExisted = request.component === 'mariadb' ? await mariaDbHasData(paths.mariadbData) : false
 
     this.activeStartedAt = Date.now()
     try {
-      const digest = await this.download(request, archive)
-      this.emit(request, 'verifying', 100, request.sha256 ? 'Verifying SHA-256 checksum…' : `Downloaded (SHA-256 ${digest.slice(0, 12)}…).`)
-      if (digest.toLowerCase() !== request.sha256.toLowerCase()) throw new Error('SHA-256 checksum does not match the published value.')
-      await mkdir(staging, { recursive: true })
-      await this.withHeartbeat(request, 'extracting', 15, 'Extracting package. Large archives can take several minutes...', async () => {
-        await this.extractArchive(archive, staging)
-      })
-      const source = await this.findPayloadRoot(request.component, staging)
+      // The WeebX package already contains its pinned versions, so updating to
+      // them works offline and does not depend on upstream keeping old files.
+      const bundled = await bundledComponent(await readBundledRuntime(this.bundleRoots()), request.component, request.version)
+      let source: string
+      if (bundled) {
+        this.emit(request, 'verifying', 20, 'Using the verified copy included with WeebX...')
+        source = bundled
+      } else {
+        const digest = await this.download(request, archive)
+        this.emit(request, 'verifying', 100, 'Verifying SHA-256 checksum…')
+        if (digest.toLowerCase() !== request.sha256.toLowerCase()) throw new Error('SHA-256 checksum does not match the published value.')
+        await mkdir(staging, { recursive: true })
+        await this.withHeartbeat(request, 'extracting', 15, 'Extracting package. Large archives can take several minutes...', async () => {
+          await this.extractArchive(archive, staging)
+        })
+        source = await this.findPayloadRoot(request.component, staging)
+      }
+      const apacheWasValid = request.component === 'apache' && updating ? (await this.checkApache()).ok : false
+      await hooks.beforeApply?.()
       this.emit(request, 'extracting', 70, updating ? 'Updating files without replacing your data...' : 'Copying files into the WeebX runtime...')
       await mkdir(join(target, '..'), { recursive: true })
       const preserved = updating && request.component !== 'php' ? STACK_PRESERVE[request.component] : []
-      await this.withHeartbeat(request, 'extracting', 80, updating ? 'Merging the new version over the existing install...' : 'Copying extracted files...', async () => {
+      await this.withHeartbeat(request, 'extracting', 80, updating ? 'Installing the new version...' : 'Copying files...', async () => {
+        if (updating) {
+          await replaceComponent(source, target, backup, preserved, async () => {
+            if (!apacheWasValid) return
+            const check = await this.checkApache()
+            if (!check.ok) throw new Error(`Apache ${request.version} rejected the current configuration, so the previous version was restored. ${check.output}`)
+          })
+          return
+        }
         await cp(source, target, {
           recursive: true,
           errorOnExist: request.component === 'php',
@@ -190,8 +268,22 @@ export class Installer {
       this.emit(request, 'error', 0, message)
       throw error
     } finally {
-      await Promise.all([rm(archive, { force: true }), rm(staging, { recursive: true, force: true })])
+      // The rollback copy is only emptied by replaceComponent; never fail a
+      // finished update because Windows still holds one of the old files.
+      await Promise.all([archive, staging, backup].map((path) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)))
     }
+  }
+
+  private checkApache(): Promise<{ ok: boolean; output: string }> {
+    return this.store.getSettings().then((settings) => new Promise((resolve) => {
+      const paths = runtimePaths(settings)
+      const child = spawn(paths.apacheExe, ['-t', '-f', paths.apacheConf], { cwd: paths.apache, windowsHide: true })
+      let output = ''
+      child.stdout.on('data', (data) => { output += data })
+      child.stderr.on('data', (data) => { output += data })
+      child.once('error', (error) => resolve({ ok: false, output: error.message }))
+      child.once('close', (code) => resolve({ ok: code === 0, output: output.trim() }))
+    }))
   }
 
   async selectPhp(version: string): Promise<void> {
@@ -199,10 +291,28 @@ export class Installer {
     const executable = join(settings.runtimeRoot, 'php', version, 'php-cgi.exe')
     if (!(await exists(executable))) throw new Error(`PHP ${version} is not installed.`)
     await this.store.updateSettings({ activePhpVersion: version })
-    const nextSettings = await this.store.getSettings()
-    await this.configs.applyPhpProfile(version, nextSettings.phpProfile)
-    await this.configs.save('apache', this.configs.apacheTemplate(nextSettings))
+    const samePatchLine = phpBranch(version) === phpBranch(settings.activePhpVersion)
+    await this.configs.preparePhpIni(version, settings.phpProfile, samePatchLine ? settings.activePhpVersion : undefined)
+    await this.configs.syncApacheConfig(settings)
     this.logs.add('system', 'info', `Selected PHP ${version}.`)
+  }
+
+  /** Installed patch releases that a newer patch in the same branch replaces. */
+  async supersededPhp(version: string): Promise<string[]> {
+    const installed = (await this.phpVersions()).filter((item) => item.installed).map((item) => item.version)
+    if (!installed.includes(version)) throw new Error(`PHP ${version} is not installed.`)
+    return installed.filter((item) => newerPatch(item, [version]) === version)
+  }
+
+  async removePhp(version: string, usedBy: string[]): Promise<void> {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Choose an installed PHP version.')
+    const settings = await this.store.getSettings()
+    if (settings.activePhpVersion === version) throw new Error(`PHP ${version} is active. Switch to another version first.`)
+    if (usedBy.length) throw new Error(`PHP ${version} is still used by ${usedBy.slice(0, 3).join(', ')}${usedBy.length > 3 ? ` and ${usedBy.length - 3} more` : ''}. Move those sites to another version first.`)
+    const folder = join(runtimePaths(settings).php, version)
+    if (!(await exists(folder))) throw new Error(`PHP ${version} is not installed.`)
+    await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    this.logs.add('system', 'info', `Removed PHP ${version}.`)
   }
 
   async setPhpProfile(profile: PhpProfile): Promise<void> {
@@ -333,7 +443,8 @@ export class Installer {
   private extractArchive(archive: string, destination: string): Promise<void> {
     if (process.platform !== 'win32') throw new Error('WeebX package extraction currently requires Windows.')
     const script = [
-      '& { param($archive, $destination)',
+      // Without Stop, a file that cannot be written is skipped and the script still exits 0.
+      '& { param($archive, $destination) $ErrorActionPreference="Stop";',
       'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
       '[IO.Directory]::CreateDirectory($destination) | Out-Null;',
       '$root=[IO.Path]::GetFullPath($destination + [IO.Path]::DirectorySeparatorChar);',

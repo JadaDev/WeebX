@@ -7,9 +7,12 @@ import { runtimePaths } from './paths'
 
 const execFileAsync = promisify(execFile)
 
+/** Git for Windows and similar tools put a different whoami.exe earlier on PATH. */
+const systemTool = (name: string) => join(process.env.SystemRoot || 'C:\\Windows', 'System32', name)
+
 async function currentUserSid(): Promise<string> {
   if (process.platform !== 'win32') throw new Error('NTFS permission presets are available on Windows only.')
-  const { stdout } = await execFileAsync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { windowsHide: true })
+  const { stdout } = await execFileAsync(systemTool('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { windowsHide: true })
   const match = stdout.match(/S-1-(?:\d+-)+\d+/)
   if (!match) throw new Error('WeebX could not identify the current Windows account.')
   return `*${match[0]}`
@@ -22,7 +25,7 @@ function targetPath(settings: RuntimeSettings, target: PermissionTarget): string
 
 async function icacls(path: string, args: string[]): Promise<void> {
   try {
-    await execFileAsync('icacls.exe', [path, ...args], { windowsHide: true, maxBuffer: 4 * 1024 * 1024 })
+    await execFileAsync(systemTool('icacls.exe'), [path, ...args], { windowsHide: true, maxBuffer: 4 * 1024 * 1024 })
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     throw new Error(`Windows could not apply the permission preset. Run WeebX as administrator and try again. ${detail}`)
